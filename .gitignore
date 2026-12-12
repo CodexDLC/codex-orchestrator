@@ -1,0 +1,6 @@
+dist/
+build/
+/internal/install/hooktest-*/
+.DS_Store
+Thumbs.db
+/tasks/

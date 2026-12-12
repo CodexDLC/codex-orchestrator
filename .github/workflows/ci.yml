@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Test
+        run: go test ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Verify formatting
+        shell: bash
+        run: |
+          files=$(gofmt -l $(find cmd internal -name '*.go'))
+          test -z "$files" || { echo "$files"; exit 1; }
+  artifacts:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [windows, linux, darwin]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Build binary
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '0'
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ldflags=()
+          if [[ "$REF_TYPE" == tag ]]; then
+            [[ "$REF_NAME" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo 'Unsupported release tag' >&2; exit 1; }
+            ldflags=(-ldflags "-X codex-orchestrator/internal/core.Version=${REF_NAME#v}")
+          fi
+          if [ "$GOOS" = windows ]; then
+            go build "${ldflags[@]}" -trimpath -o dist/codex-orch.exe ./cmd/codex-orch
+            (cd dist && zip "codex-orch-${GOOS}-${GOARCH}.zip" codex-orch.exe)
+            rm dist/codex-orch.exe
+          else
+            go build "${ldflags[@]}" -trimpath -o dist/codex-orch ./cmd/codex-orch
+            tar -C dist -czf "dist/codex-orch-${GOOS}-${GOARCH}.tar.gz" codex-orch
+            rm dist/codex-orch
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-orch-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, artifacts]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: codex-orch-*
+          path: release
+          merge-multiple: true
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for os in windows linux darwin; do
+            for arch in amd64 arm64; do
+              ext=tar.gz
+              if [ "$os" = windows ]; then ext=zip; fi
+              test -s "release/codex-orch-${os}-${arch}.${ext}"
+            done
+          done
+          cp install.sh install.ps1 release/
+          (cd release && sha256sum codex-orch-* install.sh install.ps1 > SHA256SUMS)
+          test "$(find release -maxdepth 1 -type f | wc -l)" -eq 9
+          (cd release && sha256sum --check SHA256SUMS)
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || { echo 'Unsupported release tag' >&2; exit 1; }
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo 'Release already exists. Inspect it before retrying.' >&2
+            exit 1
+          fi
+          prerelease=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$RELEASE_TAG" release/* --verify-tag --draft --generate-notes "${prerelease[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false
