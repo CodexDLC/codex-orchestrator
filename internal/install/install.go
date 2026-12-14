@@ -464,6 +464,10 @@ func Configure(paths core.Paths, opts Options, sync bool) error {
 			cfg.Roles = map[string]core.Role{}
 		}
 	}
+	core.AddExpertIfAvailable(cfg.Roles, models)
+	if _, ok := cfg.Roles["coder_expert"]; !ok {
+		fmt.Fprintln(opts.Output, "coder_expert unavailable / недоступен: gpt-6.3-astra (medium)")
+	}
 	if interactive {
 		if opts.Language == "" {
 			if terminal {
@@ -542,16 +546,17 @@ func Configure(paths core.Paths, opts Options, sync bool) error {
 			return e
 		}
 		if exists && !owned && !opts.Force {
+			allow := false
 			if interactive {
-				allow, e := askYes(scanner, opts.Output, fmt.Sprintf("Overwrite unmanaged agent %s? [y/N] ", target), false)
+				allow, e = askYes(scanner, opts.Output, fmt.Sprintf("Overwrite unmanaged agent %s? [y/N] ", target), false)
 				if e != nil {
 					return e
 				}
-				if !allow {
-					fmt.Fprintf(opts.Output, "Skipped unmanaged agent %s\n", target)
-					continue
+			}
+			if !allow {
+				if name == "coder_expert" {
+					return fmt.Errorf("cannot register coder_expert: unmanaged agent file %s", target)
 				}
-			} else {
 				fmt.Fprintf(opts.Output, "Skipped unmanaged agent %s\n", target)
 				continue
 			}

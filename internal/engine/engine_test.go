@@ -828,3 +828,19 @@ func TestSensitiveSymlinkTargetExcluded(t *testing.T) {
 		t.Fatal("symlink to sensitive target was captured")
 	}
 }
+
+func TestImplementationReminders(t *testing.T) {
+	paths, cwd := setup(t)
+	for name, marker := range map[string]string{"coder": "strictly", "coder_deep": "local technical", "coder_expert": "Plan independently"} {
+		p := event("SubagentStart", name)
+		p["agent_id"], p["agent_type"], p["cwd"] = name, name, cwd
+		if name == "coder_expert" {
+			p["model"] = "gpt-6.3-astra"
+		}
+		result := call(t, paths, p)
+		ctx := result["hookSpecificOutput"].(map[string]any)["additionalContext"].(string)
+		if !strings.Contains(ctx, marker) || !strings.Contains(ctx, "owned_files") || !strings.Contains(ctx, "HAND_BACK") {
+			t.Fatal(ctx)
+		}
+	}
+}

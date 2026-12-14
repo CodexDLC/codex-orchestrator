@@ -169,3 +169,62 @@ func TestConfigureInteractiveLanguageCanChangeExistingProfile(t *testing.T) {
 		t.Fatalf("language or saved role selections changed unexpectedly: language=%q roles=%#v", after.Language, after.Roles)
 	}
 }
+
+func TestExpertUpgrade(t *testing.T) {
+	paths, err := core.Resolve(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(paths.Agents, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := core.DefaultConfig()
+	delete(cfg.Roles, "coder_expert")
+	for name, r := range cfg.Roles {
+		r.Model = "custom-" + name
+		cfg.Roles[name] = r
+	}
+	if err = core.SaveConfig(paths, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(paths.Models, []byte(`[{"slug":"gpt-6.3-astra","visibility":"list","supported_reasoning_levels":["medium"]}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expertPath := filepath.Join(paths.Agents, "coder_expert.toml")
+	foreign := []byte("name = 'personal'\n")
+	if err = os.WriteFile(expertPath, foreign, 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Yes: true, Input: strings.NewReader(""), Output: &bytes.Buffer{}}
+	if err = Configure(paths, opts, true); err == nil || !strings.Contains(err.Error(), "unmanaged agent file") {
+		t.Fatalf("expected conflict: %v", err)
+	}
+	if got, err := os.ReadFile(expertPath); err != nil || !bytes.Equal(got, foreign) {
+		t.Fatalf("foreign file changed: %v %q", err, got)
+	}
+	if got, err := core.LoadConfig(paths); err != nil || !reflect.DeepEqual(got.Roles, cfg.Roles) {
+		t.Fatalf("config changed: %v %+v", err, got.Roles)
+	}
+	if err = os.Remove(expertPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, effort := range []string{"medium", "high"} {
+		if err = Configure(paths, Options{Yes: true, Input: strings.NewReader(""), Output: &bytes.Buffer{}}, true); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Roles["coder_expert"] = core.Role{Model: "gpt-6.3-astra", ReasoningEffort: effort, Kind: "coder"}
+		got, err := core.LoadConfig(paths)
+		if err != nil || !reflect.DeepEqual(cfg.Roles, got.Roles) {
+			t.Fatalf("%v %+v", err, got.Roles)
+		}
+		if _, err = os.Stat(filepath.Join(paths.Agents, "coder_expert.toml")); err != nil {
+			t.Fatal(err)
+		}
+		r := cfg.Roles["coder_expert"]
+		r.ReasoningEffort = "high"
+		cfg.Roles["coder_expert"] = r
+		if err = core.SaveConfig(paths, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

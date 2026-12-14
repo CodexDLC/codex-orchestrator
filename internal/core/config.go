@@ -15,7 +15,7 @@ import (
 const ManagedMarker = "# managed-by: codex-orchestrator"
 
 // Version is overridden by the release build for a tagged version.
-var Version = "0.1.0"
+var Version = "0.2.0"
 
 var defaultLeadModelPatterns = []string{"sol", "astra", "opus", "pro"}
 var defaultWorkerModelPatterns = []string{"luna", "terra", "mini", "flash", "spark"}
@@ -74,10 +74,11 @@ func DefaultConfig() Config {
 		StopGateEnabled:     true,
 		NotifyNewModels:     true,
 		Roles: map[string]Role{
-			"coder":         {ReasoningEffort: "medium", Kind: "coder"},
-			"coder_deep":    {ReasoningEffort: "medium", Kind: "coder"},
+			"coder":         {ReasoningEffort: "xhigh", Kind: "coder"},
+			"coder_deep":    {ReasoningEffort: "high", Kind: "coder"},
+			"coder_expert":  {ReasoningEffort: "medium", Kind: "coder"},
 			"explorer":      {ReasoningEffort: "medium", Kind: "readonly"},
-			"code_reviewer": {ReasoningEffort: "medium", Kind: "reviewer"},
+			"code_reviewer": {ReasoningEffort: "high", Kind: "reviewer"},
 		},
 	}
 }

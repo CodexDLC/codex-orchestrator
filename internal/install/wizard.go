@@ -34,7 +34,11 @@ func terminalIO(input io.Reader, output io.Writer) bool {
 }
 
 func roleNames(roles map[string]core.Role) []string {
-	names := []string{"coder", "coder_deep", "explorer", "code_reviewer"}
+	names := []string{"coder", "coder_deep"}
+	if _, ok := roles["coder_expert"]; ok {
+		names = append(names, "coder_expert")
+	}
+	names = append(names, "explorer", "code_reviewer")
 	var extra []string
 	for name := range roles {
 		known := false

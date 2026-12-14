@@ -174,11 +174,20 @@ func sessionContext(cfg core.Config) string {
 	var roles []string
 	for _, name := range names {
 		r := cfg.Roles[name]
-		roles = append(roles, fmt.Sprintf("  * `%s` (%s, %s, %s)", name, r.Model, r.ReasoningEffort, r.Kind))
+		line := fmt.Sprintf("  * `%s` (%s, %s, %s)", name, r.Model, r.ReasoningEffort, r.Kind)
+		switch name {
+		case "coder":
+			line += message(cfg, " — provide concrete edits and plan steps.", " — передай конкретные правки и шаги плана.")
+		case "coder_deep":
+			line += message(cfg, " — delegate local technical choices within a plan.", " — разреши локальные технические решения по плану.")
+		case "coder_expert":
+			line += message(cfg, " — give constraints and acceptance criteria. The expert plans and designs components independently.", " — задай ограничения и критерии приёмки. Эксперт сам планирует работу и проектирует компоненты.")
+		}
+		roles = append(roles, line)
 	}
 	return message(cfg,
-		"Orchestrator mode is active.\n- The lead is read-only except configured plan and task files.\n- Configured subagents:\n"+strings.Join(roles, "\n")+"\n- Delegate with a goal, `owned_files`, concrete edits, checks and `Re-plan if:` triggers.\n- Give `code_reviewer` the requirements and actual check results. The task diff is supplied automatically.\n- Directives: `/direct`, `/direct-chat`, `/orch`, `/no-review`.",
-		"Режим Orchestrator активен.\n- Ведущий работает в режиме read-only, кроме разрешённых файлов планов и задач.\n- Доступные роли субагентов:\n"+strings.Join(roles, "\n")+"\n- Передавай кодеру цель, `owned_files`, правки, проверки и условия `Re-plan if:`.\n- Для `code_reviewer` передавай требования и результаты проверок. Дифф задачи подставится автоматически.\n- Команды: `/direct`, `/direct-chat`, `/orch`, `/no-review`.")
+		"Orchestrator mode is active.\n- The lead is read-only except configured plan and task files.\n- Configured subagents:\n"+strings.Join(roles, "\n")+"\n- Delegate with a goal, `owned_files`, checks and `Re-plan if:` triggers.\n- Give `code_reviewer` the requirements and actual check results. The task diff is supplied automatically.\n- Directives: `/direct`, `/direct-chat`, `/orch`, `/no-review`.",
+		"Режим Orchestrator активен.\n- Ведущий работает в режиме read-only, кроме разрешённых файлов планов и задач.\n- Доступные роли субагентов:\n"+strings.Join(roles, "\n")+"\n- Передавай кодеру цель, `owned_files`, проверки и условия `Re-plan if:`.\n- Для `code_reviewer` передавай требования и результаты проверок. Дифф задачи подставится автоматически.\n- Команды: `/direct`, `/direct-chat`, `/orch`, `/no-review`.")
 }
 
 const modelNoticeLockTimeout = 250 * time.Millisecond
@@ -307,6 +316,12 @@ func dispatch(p map[string]any, paths core.Paths, cfg core.Config, s *state) (ma
 			}
 		}
 		if kind == "coder" {
+			switch agentType {
+			case "coder_expert":
+				return contextOutput(event, message(cfg, "Plan independently and design components within owned_files and the agreed constraints. Return HAND_BACK for conflicting requirements, scope changes or two identical check failures.", "Самостоятельно планируй работу и проектируй компоненты в пределах owned_files и согласованных ограничений. Верни HAND_BACK при конфликте требований, выходе за границы или двух одинаковых сбоях проверки.")), s, nil
+			case "coder_deep":
+				return contextOutput(event, message(cfg, "Choose local technical details within the plan and owned_files. Return HAND_BACK for contract conflicts, scope changes or two identical check failures.", "Выбирай локальные технические решения в рамках плана и owned_files. Верни HAND_BACK при конфликте контрактов, выходе за границы или двух одинаковых сбоях проверки.")), s, nil
+			}
 			return contextOutput(event, message(cfg, "Orchestrator reminder: work strictly within the plan and `owned_files`. On plan drift, an unmade decision or repeated test failures, return `HAND_BACK`.", "Напоминание Orchestrator: работай строго по плану и в границах `owned_files`. При расхождении с планом или повторном падении проверки верни `HAND_BACK`.")), s, nil
 		}
 		if kind == "reviewer" {

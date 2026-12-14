@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -198,7 +199,7 @@ func RecommendRoles(models []Model) (map[string]Role, error) {
 		return nil, err
 	}
 
-	coderEffort, err := chooseEffort(coderModel, "high")
+	coderEffort, err := chooseEffort(coderModel, "xhigh")
 	if err != nil {
 		return nil, fmt.Errorf("role coder: %w", err)
 	}
@@ -210,23 +211,43 @@ func RecommendRoles(models []Model) (map[string]Role, error) {
 	if err != nil {
 		return nil, fmt.Errorf("role explorer: %w", err)
 	}
-	reviewerEffort, err := chooseEffort(reviewerModel, "medium")
+	reviewerEffort, err := chooseEffort(reviewerModel, "high")
 	if err != nil {
 		return nil, fmt.Errorf("role code_reviewer: %w", err)
 	}
 
-	return map[string]Role{
+	roles := map[string]Role{
 		"coder":         {Model: coderModel.Slug, ReasoningEffort: coderEffort, Kind: "coder"},
 		"coder_deep":    {Model: deepModel.Slug, ReasoningEffort: deepEffort, Kind: "coder"},
 		"explorer":      {Model: coderModel.Slug, ReasoningEffort: explorerEffort, Kind: "readonly"},
 		"code_reviewer": {Model: reviewerModel.Slug, ReasoningEffort: reviewerEffort, Kind: "reviewer"},
-	}, nil
+	}
+	AddExpertIfAvailable(roles, visible)
+	return roles, nil
+}
+
+// AddExpertIfAvailable preserves explicit assignments, including custom profiles.
+func AddExpertIfAvailable(roles map[string]Role, models []Model) {
+	for name := range roles {
+		if strings.EqualFold(name, "coder_expert") {
+			return
+		}
+	}
+	for _, m := range models {
+		if m.Visibility == "list" && m.Slug == "gpt-6.3-astra" && slices.Contains(m.Efforts, "medium") {
+			roles["coder_expert"] = Role{Model: m.Slug, ReasoningEffort: "medium", Kind: "coder"}
+			return
+		}
+	}
 }
 
 func bestByFamilies(models []Model, roleName string, families []string) (Model, error) {
 	for _, family := range families {
 		var candidates []Model
 		for _, model := range models {
+			if roleName == "code_reviewer" && model.Slug == "gpt-6.1-sol" && family == "sol" {
+				return model, nil
+			}
 			if strings.Contains(strings.ToLower(model.Slug), family) {
 				candidates = append(candidates, model)
 			}

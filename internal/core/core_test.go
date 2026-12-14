@@ -240,7 +240,7 @@ func TestLoadModelsAliasesAndRecommendations(t *testing.T) {
 		"coder":         {Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"},
 		"coder_deep":    {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
 		"explorer":      {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
-		"code_reviewer": {Model: "gpt-6.2-sol", ReasoningEffort: "medium", Kind: "reviewer"},
+		"code_reviewer": {Model: "gpt-6.2-sol", ReasoningEffort: "high", Kind: "reviewer"},
 	}
 	if !reflect.DeepEqual(roles, want) {
 		t.Fatalf("role recommendations = %#v, want %#v", roles, want)
@@ -452,5 +452,44 @@ func TestKnownModelsJSONIsValidAndSorted(t *testing.T) {
 	}
 	if !reflect.DeepEqual(snapshot.VisibleSlugs, []string{"a", "b"}) {
 		t.Fatalf("snapshot slugs = %v", snapshot.VisibleSlugs)
+	}
+}
+
+func TestExpertProfile(t *testing.T) {
+	models := []Model{
+		{Slug: "gpt-6-luna", Visibility: "list", Efforts: []string{"medium", "high", "xhigh"}},
+		{Slug: "gpt-6.1-terra", Visibility: "list", Efforts: []string{"high"}},
+		{Slug: "gpt-6.2-sol", Visibility: "list", Efforts: []string{"high"}},
+		{Slug: "gpt-6.1-sol", Visibility: "list", Efforts: []string{"medium", "high"}},
+		{Slug: "gpt-6.3-astra", Visibility: "list", Efforts: []string{"medium", "high"}},
+	}
+	roles, err := RecommendRoles(models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Role{
+		"coder":         {Model: "gpt-6-luna", ReasoningEffort: "xhigh", Kind: "coder"},
+		"coder_deep":    {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
+		"coder_expert":  {Model: "gpt-6.3-astra", ReasoningEffort: "medium", Kind: "coder"},
+		"explorer":      {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
+		"code_reviewer": {Model: "gpt-6.1-sol", ReasoningEffort: "high", Kind: "reviewer"},
+	}
+	if !reflect.DeepEqual(roles, want) {
+		t.Fatalf("%+v", roles)
+	}
+	for lang, marker := range map[string]string{"en": "design components", "ru": "спроектируй компоненты"} {
+		data, err := RenderAgent("coder_expert", roles["coder_expert"], lang)
+		if err != nil || !strings.Contains(string(data), marker) || !strings.Contains(string(data), "HAND_BACK") {
+			t.Fatalf("%s: %v %s", lang, err, data)
+		}
+	}
+	delete(roles, "coder_expert")
+	AddExpertIfAvailable(roles, []Model{
+		{Slug: "gpt-6.3-astra", Visibility: "hide", Efforts: []string{"medium"}},
+		{Slug: "gpt-6.3-astra", Visibility: "list", Efforts: []string{"high"}},
+		{Slug: "gpt-6.2-astra", Visibility: "list", Efforts: []string{"medium"}},
+	})
+	if _, ok := roles["coder_expert"]; ok {
+		t.Fatal("unavailable expert assigned")
 	}
 }

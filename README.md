@@ -2,7 +2,7 @@
 
 Plan, delegate and review Codex work with lifecycle hooks. One Go executable installs the agent roles and runs the hooks for Codex Desktop, CLI and IDE.
 
-[Русская версия](README.ru.md)
+[Русская версия](README.ru.md) · [Changes in v0.2.0](CHANGELOG.md#v020)
 
 | Problem | Orchestrator response |
 | --- | --- |
@@ -29,13 +29,19 @@ Start Codex once to populate `$CODEX_HOME/models_cache.json`. Download the insta
 sh install.sh
 ```
 
-Both scripts default to `CodexDLC/codex-orchestrator` (you can pass an explicit `OWNER/REPO` for forks), select the latest stable release, download its platform archive and verify its SHA-256 checksum before running `install --yes`. Choose a specific release with `-Tag v0.1.0` in PowerShell or `--tag v0.1.0` in shell. Pass `-CodexHome PATH` or `--codex-home PATH` to select a profile.
+Both scripts default to `CodexDLC/codex-orchestrator` (you can pass an explicit `OWNER/REPO` for forks), select the latest stable release, download its platform archive and verify its SHA-256 checksum before running `install --yes`. Choose a specific release with `-Tag v0.2.0` in PowerShell or `--tag v0.2.0` in shell. Pass `-CodexHome PATH` or `--codex-home PATH` to select a profile.
 
 For a manual installation, download the `windows`, `darwin` or `linux` archive for `amd64` or `arm64` from Releases, extract it, and run `./codex-orch install` (`.\codex-orch.exe install` on Windows). In a terminal, `install` and `sync --interactive` offer arrow-key selection (↑/↓, Enter) for language, model and reasoning effort. With redirected or non-TTY input, they use text prompts with `Enter/yes = default` hints. `install --yes` chooses supported assignments from the cache. Use `--models-cache PATH` to choose another cache.
 
 To migrate the Python prototype or update an existing installation, run the downloaded binary's `sync --yes` command. On Windows run it from outside the installed `CODEX_HOME/orchestrator` folder. This preserves current role assignments and replaces recognized managed hook registrations.
 
 Open Codex Settings → Code → Hooks, or `/hooks` in the CLI, trust the registered hooks and start a new chat. [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks)
+
+## Implementation roles
+
+Give `coder` a concrete plan and `coder_deep` a plan with local technical choices. Give `coder_expert` a goal, constraints, `owned_files`, checks and acceptance criteria. The expert plans the work and designs components independently. A change to requirements, external contracts or ownership requires `HAND_BACK`. The lead accepts the result after review.
+
+With the matching models available, a fresh profile recommends Luna XHigh for `coder`, Terra High for `coder_deep`, Luna Medium for `explorer` and Sol 6.1 High for `code_reviewer`. Installation and sync add a missing `coder_expert` only when the cache lists `gpt-6.3-astra` with `medium`. Existing assignments are preserved. An unmanaged `coder_expert.toml` blocks registration unless you explicitly permit overwriting it. Start a new Codex session to load updated agent definitions.
 
 ## Commands
 

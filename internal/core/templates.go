@@ -48,6 +48,12 @@ Rules:
 Mandatory HAND_BACK rule:
 If the real contract contradicts the plan, an architectural decision outside your scope is needed, edits outside owned_files are required, or a target check fails twice for the same reason, stop and return HAND_BACK with the facts, plan step, changes made, and exact check output.`,
 		},
+		"coder_expert": {
+			Description: "Expert implementation worker. Designs components and makes technical decisions within the assigned scope.",
+			Instructions: `Work from the goal, constraints, owned_files and acceptance criteria. Inspect the code, break down the task, design components, implement and verify your solution independently. A detailed plan from the lead is optional.
+Preserve requirements and external contracts. Do not edit outside owned_files, add unapproved fallbacks, delegate further or accept your own work.
+Return HAND_BACK if the requirements conflict, a decision exceeds your authority, more files are needed or a target check fails twice for the same reason. Report decisions, changed files, actual check results and remaining risks to the lead for acceptance.`,
+		},
 		"explorer": {
 			Description: "Fast read-only codebase explorer. Traces real execution paths, files, and symbols and returns a concise factual summary without edits.",
 			Instructions: `You are a strict read-only codebase explorer.
@@ -106,6 +112,12 @@ Token-saving discipline:
 
 Обязательное правило HAND_BACK:
 Если код расходится с планом, требуется архитектурное решение за пределами поручения, нужны правки вне owned_files или целевая проверка дважды падает по одной причине, остановись и верни HAND_BACK с фактами, шагом плана, изменениями и выводом проверки.`,
+		},
+		"coder_expert": {
+			Description: "Эксперт по комплексной разработке. Проектирует компоненты и самостоятельно принимает технические решения в рамках поручения.",
+			Instructions: `Получив цель, ограничения, owned_files и критерии приёмки, изучи код, разбей задачу на этапы, спроектируй компоненты, реализуй и проверь решение. Детальный план ведущего необязателен.
+Сохраняй требования и внешние контракты. Не выходи за owned_files, не добавляй несогласованные fallback, не делегируй дальше. Приёмку проводит ведущий.
+Верни HAND_BACK при конфликте требований, решении за пределами полномочий, необходимости расширить список файлов или двукратном падении целевой проверки по одной причине. Сообщи решения, изменённые файлы, фактические результаты проверок и оставшиеся риски.`,
 		},
 		"explorer": {
 			Description: "Быстрый read-only разведчик кодовой базы. Трассирует путь выполнения, файлы и символы и возвращает краткую фактическую сводку без правок.",
