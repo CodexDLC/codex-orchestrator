@@ -844,3 +844,17 @@ func TestImplementationReminders(t *testing.T) {
 		}
 	}
 }
+
+func TestCaptureThroughDirectoryAlias(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	s := newState("alias", "sol", testConfig())
+	s.BaselineRoot = root
+	capture(s, alias, "*** Update File: old.go\n*** Move to: new.go\n+hello\n")
+	if len(s.Patches) != 1 || !strings.Contains(s.Patches[0].Text, "*** Move to: new.go") {
+		t.Fatalf("missing move: %+v", s.Patches)
+	}
+}

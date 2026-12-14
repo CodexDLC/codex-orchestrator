@@ -15,7 +15,7 @@ import (
 const ManagedMarker = "# managed-by: codex-orchestrator"
 
 // Version is overridden by the release build for a tagged version.
-var Version = "0.2.0"
+var Version = "0.2.1"
 
 var defaultLeadModelPatterns = []string{"sol", "astra", "opus", "pro"}
 var defaultWorkerModelPatterns = []string{"luna", "terra", "mini", "flash", "spark"}

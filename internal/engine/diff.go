@@ -163,6 +163,19 @@ func snapshot(cwd string) (map[string]string, error) {
 }
 
 func capture(s *state, cwd, raw string) {
+	// Build absolute patch paths from the same physical directory as safeRelative.
+	// CI workspaces may use /var aliases or Windows short directory names.
+	if cwd == "" {
+		return
+	}
+	cwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return
+	}
 	root := s.BaselineRoot
 	if root == "" {
 		root = cwd

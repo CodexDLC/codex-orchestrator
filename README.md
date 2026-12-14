@@ -2,7 +2,7 @@
 
 Plan, delegate and review Codex work with lifecycle hooks. One Go executable installs the agent roles and runs the hooks for Codex Desktop, CLI and IDE.
 
-[Русская версия](README.ru.md) · [Changes in v0.2.0](CHANGELOG.md#v020)
+[Русская версия](README.ru.md) · [Changes in v0.2.1](CHANGELOG.md#v021)
 
 | Problem | Orchestrator response |
 | --- | --- |
@@ -29,7 +29,7 @@ Start Codex once to populate `$CODEX_HOME/models_cache.json`. Download the insta
 sh install.sh
 ```
 
-Both scripts default to `CodexDLC/codex-orchestrator` (you can pass an explicit `OWNER/REPO` for forks), select the latest stable release, download its platform archive and verify its SHA-256 checksum before running `install --yes`. Choose a specific release with `-Tag v0.2.0` in PowerShell or `--tag v0.2.0` in shell. Pass `-CodexHome PATH` or `--codex-home PATH` to select a profile.
+Both scripts default to `CodexDLC/codex-orchestrator` (you can pass an explicit `OWNER/REPO` for forks), select the latest stable release, download its platform archive and verify its SHA-256 checksum before running `install --yes`. Choose a specific release with `-Tag v0.2.1` in PowerShell or `--tag v0.2.1` in shell. Pass `-CodexHome PATH` or `--codex-home PATH` to select a profile.
 
 For a manual installation, download the `windows`, `darwin` or `linux` archive for `amd64` or `arm64` from Releases, extract it, and run `./codex-orch install` (`.\codex-orch.exe install` on Windows). In a terminal, `install` and `sync --interactive` offer arrow-key selection (↑/↓, Enter) for language, model and reasoning effort. With redirected or non-TTY input, they use text prompts with `Enter/yes = default` hints. `install --yes` chooses supported assignments from the cache. Use `--models-cache PATH` to choose another cache.
 
