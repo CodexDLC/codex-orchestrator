@@ -1,27 +1,83 @@
+![codex-orchestrator — Mechanical lifecycle hooks for OpenAI Codex](assets/social-preview.jpg)
+
 # codex-orchestrator
 
-Plan, delegate and review Codex work with lifecycle hooks. One Go executable installs the agent roles and runs the hooks for Codex Desktop, CLI and IDE.
+[![Release](https://img.shields.io/github/v/release/CodexDLC/codex-orchestrator?label=release)](https://github.com/CodexDLC/codex-orchestrator/releases/latest)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Русская версия](README.ru.md) · [Changes in v0.3.0](CHANGELOG.md#v030)
+**Plan, delegate, and review Codex work with mechanical lifecycle hooks.**  
+One zero-dependency Go binary installs the agent roles and enforces boundaries at runtime across Codex Desktop, CLI, and IDE.
 
-| Problem | Orchestrator response |
-| --- | --- |
-| The lead starts editing application code instead of delegating | The hook allows configured Markdown/plan paths (`*.md`, excluding `AGENTS.md`/`SKILL.md`) and blocks source edits |
-| A read-only researcher or reviewer tries to edit files | The hook checks their patch and shell tool calls |
-| The lead is interrupted while workers are active | The interrupt is recorded for active workers' next tool call |
-| Code changes reach the end of a turn without review | The Stop hook compares real file snapshots (ignoring Markdown-only edits) and requests `reviewer` |
-| The reviewer has to discover changes in a dirty working tree | The reviewer receives a bounded diff with `[Diff Summary]` and bloat/dependency warnings |
-| Agents over-engineer or install unapproved packages | Minimal-diff discipline (`minimal_diff_mode`) + hard `/allow-deps` gate on new package installs |
-| Runaway EGM/subagent loops burn quota | Per-prompt EGM wave (`1`) and subagent (`15`) budgets; warm-agent reuse saves context |
-| Model names change | Roles live in `orchestrator.toml` and the model cache is checked for changes |
+[Русская версия](README.ru.md) · [Changelog (v0.3.0)](CHANGELOG.md#v030) · [Releases](https://github.com/CodexDLC/codex-orchestrator/releases)
 
 ```text
 [Plan] --> [Delegate] --> [Review] --> [Accept]
 ```
 
+## Why?
+
+Prompt instructions alone don't stop an agent from editing code directly, installing random libraries, or spinning up 13 consecutive review swarms in a loop. `codex-orchestrator` moves those guardrails into Codex lifecycle hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `SubagentStart`, `SubagentStop`, `Stop`, `Interrupt`):
+
+| Problem | Mechanical response |
+| --- | --- |
+| Lead edits source code instead of delegating | `PreToolUse` blocks lead code edits while allowing Markdown/plans (`*.md`, excluding `AGENTS.md`/`SKILL.md`) and safe `.md` shell file ops |
+| Read-only researcher or reviewer tries to write | `PreToolUse` denies `apply_patch` and mutating shell commands for `readonly`/`reviewer` roles |
+| Lead is interrupted while workers are running | `Interrupt` marks active subagents to stop on their next tool call |
+| Turn ends without reviewing code changes | `Stop` compares real SHA-256 file snapshots (ignoring no-ops and Markdown-only edits) and requires `reviewer` |
+| Reviewer has to hunt through a dirty repo | `SubagentStart` auto-injects a bounded diff with `[Diff Summary]` and bloat/dependency warnings |
+| Agents over-engineer or add unapproved packages | `minimal_diff_mode` injects a reuse-first checklist + `PreToolUse` blocks new package installs until `/allow-deps` |
+| Runaway swarm loops burn weekly quota | Guarded prefixes (`egm-*`) are capped at 1 wave per explicit prompt; new subagent spawns are capped at 15 per prompt |
+| Model names change | Roles live in `orchestrator.toml` and `models_cache.json` is checked for additions/removals on startup |
+
+---
+
+## Roles & Warm-Agent Reuse
+
+The lead **always** provides a goal, plan, `owned_files`, checks, and acceptance criteria.
+
+| Role | Kind | Lead provides | Agent decides | Default model & effort |
+| --- | --- | --- | --- | --- |
+| `researcher` | `readonly` | Question, sources, scope | Where to search & verify; returns facts without edits | Luna `medium` |
+| `executor` | `coder` | Concrete steps & edits | Executes the approved plan; `HAND_BACK` on drift | Luna `xhigh` |
+| `specialist` | `coder` | Plan & boundaries | Local technical approach within `owned_files` | Terra `high` |
+| `expert` | `coder` | Plan, constraints, acceptance criteria | Critically evaluates the plan; `HAND_BACK` with options if a decision must change | Astra `medium` (if listed) |
+| `reviewer` | `reviewer` | Requirements & check results | Independent 6-axis PR review (incl. YAGNI/reuse) | Sol 6.1 `high` |
+
+- **When to reuse vs. start fresh:** Reuse a warm subagent for follow-up fixes or adjacent work in the **same domain/subsystem** (where it already holds module context, loaded skills, and potential server-side cache — reusing an existing `agent_id` does **not** consume new-spawn budget). Start a **fresh** subagent for unrelated or isolated areas. Keep `reviewer` independent from the author.
+- **Seamless v0.3.0 migration:** Existing assignments are preserved. Running `codex-orch sync` automatically migrates legacy role names (`explorer`, `coder`, `coder_deep`, `coder_expert`, `code_reviewer`) and removes old managed `.toml` files.
+
+---
+
+## In Action
+
+**1. Hard dependency gate (`PreToolUse`)** — installing new packages is blocked until justified against stdlib/project code and approved by the user (while `npm ci`, bare `npm install`, `pip install -r`, and `go mod tidy` remain allowed):
+
+```text
+> npm install lodash
+[DENY] Orchestrator: adding new dependencies requires justifying why stdlib or existing project code is insufficient. Ask the user to approve with `/allow-deps`.
+```
+
+**2. Auto-injected reviewer telemetry (`SubagentStart`)** — `reviewer` receives diff stats, bloat warnings, and dependency flags automatically:
+
+```text
+[Diff Summary] Files: 3 (1 new) | Lines: +284 / -14 | Deps: package.json
+[Diff Budget Warning] Large diff (+284 lines > 250). Check for over-engineering and whether existing code or stdlib suffices.
+[Dependency Change] Dependency manifests modified (package.json). Verify justification against stdlib/project code and user approval.
+[Task-scoped diff] Changed files: ...
+```
+
+**3. Runaway swarm guard (`SubagentStart` / `PreToolUse`)** — prevents accidental multi-wave `egm-*` loops:
+
+```text
+[BLOCKED] Orchestrator: EGM wave limit reached for this user prompt. Present results to the user instead of re-running EGM.
+```
+
+---
+
 ## Install
 
-Start Codex once to populate `$CODEX_HOME/models_cache.json`. Download the installer script from the project's [Releases](https://github.com/CodexDLC/codex-orchestrator/releases) page and run it:
+Start Codex once to populate `$CODEX_HOME/models_cache.json`, then run the installer script from [Releases](https://github.com/CodexDLC/codex-orchestrator/releases):
 
 ```powershell
 .\install.ps1
@@ -31,51 +87,80 @@ Start Codex once to populate `$CODEX_HOME/models_cache.json`. Download the insta
 sh install.sh
 ```
 
-Both scripts default to `CodexDLC/codex-orchestrator` (you can pass an explicit `OWNER/REPO` for forks), select the latest stable release, download its platform archive and verify its SHA-256 checksum before running `install --yes`. Choose a specific release with `-Tag v0.2.1` in PowerShell or `--tag v0.2.1` in shell. Pass `-CodexHome PATH` or `--codex-home PATH` to select a profile.
+Both scripts default to `CodexDLC/codex-orchestrator` (pass an explicit `OWNER/REPO` for forks), select the latest stable release, download the platform archive, and verify its SHA-256 checksum before running `install --yes`. Use `-Tag v0.3.0` (PowerShell) or `--tag v0.3.0` (shell) for a specific release, and `-CodexHome PATH` / `--codex-home PATH` to target another profile.
 
-For a manual installation, download the `windows`, `darwin` or `linux` archive for `amd64` or `arm64` from Releases, extract it, and run `./codex-orch install` (`.\codex-orch.exe install` on Windows). In a terminal, `install` and `sync --interactive` offer arrow-key selection (↑/↓, Enter) for language, model and reasoning effort. With redirected or non-TTY input, they use text prompts with `Enter/yes = default` hints. `install --yes` chooses supported assignments from the cache. Use `--models-cache PATH` to choose another cache.
+For manual installation, download the `windows`, `darwin`, or `linux` archive (`amd64` or `arm64`), extract it, and run `./codex-orch install` (`.\codex-orch.exe install` on Windows). In a terminal, `install` and `sync --interactive` provide arrow-key selection (`↑/↓`, `Enter`); in non-TTY mode, they fall back to text prompts (`Enter/yes = default`). Use `--models-cache PATH` to select a custom cache.
 
-To migrate the Python prototype or update an existing installation, run the downloaded binary's `sync --yes` command. On Windows run it from outside the installed `CODEX_HOME/orchestrator` folder. This preserves current role assignments and replaces recognized managed hook registrations.
+To update an existing installation (or migrate from `v0.1.x`/`v0.2.x`), run the downloaded binary's `sync --yes` command from outside `CODEX_HOME/orchestrator` on Windows.
 
-Open Codex Settings → Code → Hooks, or `/hooks` in the CLI, trust the registered hooks and start a new chat. [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks)
+Open **Codex Settings → Code → Hooks** (or `/hooks` in CLI), trust the registered hooks, and start a new chat. [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks)
 
-## Implementation roles
+---
 
-The lead always provides a goal, plan, `owned_files`, checks, and acceptance criteria. Give `executor` concrete steps, `specialist` local technical choices, and `expert` room to critically evaluate the plan and propose alternatives via `HAND_BACK` if an agreed decision must change. `researcher` is strictly read-only, and `reviewer` inspects the task-scoped diff independently across six axes (including YAGNI / minimal-diff reuse).
+## Chat Directives & CLI Commands
 
-Reuse a warm subagent for follow-up fixes or adjacent work in the same domain/subsystem (where it already holds context, skills, and cache); start a fresh subagent for unrelated or isolated areas. Keep `reviewer` independent from the author.
+### Chat directives
 
-With the matching models available, a fresh profile recommends Luna XHigh for `executor`, Terra High for `specialist`, Luna Medium for `researcher` and Sol 6.1 High for `reviewer`. Installation and sync add a missing `expert` only when the cache lists `gpt-6.3-astra` with `medium`. Existing assignments are preserved and legacy role names (`explorer`, `coder`, `coder_deep`, `coder_expert`, `code_reviewer`) are migrated automatically during `sync`. An unmanaged `expert.toml` blocks registration unless you explicitly permit overwriting it. Start a new Codex session to load updated agent definitions.
+| Directive | Effect |
+| --- | --- |
+| `/direct` | Allow direct lead edits for the current turn only |
+| `/direct-chat` or `/orch off` | Disable Orchestrator mode for this chat |
+| `/orch` or `/orch on` | Enable Orchestrator mode for this chat |
+| `/no-review` | Skip the review reminder for current edits |
+| `/minimal <off\|lite\|full\|ultra>` | Switch minimal-diff discipline mode |
+| `/allow-deps` | Allow new package installation for the current turn |
+| `/allow-egm` | Allow one guarded EGM wave for the current prompt |
+| `/allow-more [N]` | Extend the subagent spawn budget for the current prompt |
 
-## Commands
+### CLI commands
 
-- `install [--yes] [--lang en|ru] [--force]` installs the binary and configuration.
-- `sync [--yes] [--interactive] [--lang en|ru] [--force]` updates the binary, roles and hook registrations.
-- `models` shows visible cached models and assigned roles.
-- `doctor` checks the binary, hooks, roles, configuration and model cache.
-- `uninstall` removes managed hooks, roles and the binary.
+- `install [--yes] [--lang en|ru] [--force]` — installs the binary, roles, and hooks.
+- `sync [--yes] [--interactive] [--lang en|ru] [--force]` — updates the binary, migrates legacy roles, and refreshes hooks.
+- `models` — lists visible cached models and assigned roles.
+- `doctor` — verifies the binary, `hooks.json`, roles, config, and model cache.
+- `uninstall` — removes managed hooks, roles, and the binary (runtime state in `state/` is preserved).
 
-Every command accepts `--codex-home PATH`. The model-related commands also accept `--models-cache PATH`. The `--force` flag permits overwriting a regular agent file with a matching role name. Runtime session state remains after uninstall.
+Every command accepts `--codex-home PATH`. Model commands also accept `--models-cache PATH`.
 
-The configured lead model patterns enable Orchestrator automatically. Worker model patterns use direct mode. Chat directives: `/direct` (direct edits for one turn), `/direct-chat` or `/orch off` (disable for chat), `/orch` or `/orch on` (enable), `/no-review` (skip current review reminder), `/minimal <off|lite|full|ultra>` (minimal-diff mode), `/allow-deps` (allow new package installs for this turn), `/allow-egm` (allow one EGM wave), and `/allow-more [N]` (extend subagent budget).
+---
+
+## Key `orchestrator.toml` Settings
+
+```toml
+language = "en"
+default_mode = "orchestrator"
+allowed_root_paths = ["tasks/active/*.md", "tasks/temp-index/*.md", "TASK.md", "PLAN.md", "PLANS.md", "*.plan.md", "*.md"]
+denied_root_paths = ["AGENTS.md", "SKILL.md"]
+minimal_diff_mode = "full"        # off | lite | full | ultra
+require_dep_approval = true
+diff_warn_lines = 250
+guarded_agent_prefixes = ["egm-"]
+max_egm_waves_per_prompt = 1
+egm_require_user_prompt = true
+max_subagents_per_prompt = 15
+stop_gate_enabled = true
+notify_new_models = true
+```
+
+---
 
 ## Zero-Discovery Task-Scoped Review
 
-The `SubagentStart` hook provides a reviewer with a bounded change context for the current task. It tracks patches and Git changes across turns without requiring a commit between tasks. Paths matching sensitive-file rules are excluded. Reviewers still need to assess the supplied requirements and verification results. Git is required for Git-based change context.
+The `SubagentStart` hook provides `reviewer` with a bounded change context for the current task, tracking patches and Git changes across turns without requiring a commit between tasks. Sensitive-file patterns (`.env`, `*.key`, `*.pem`, `*secret*`, `*token*`, `auth.json`, `credentials*`) are excluded automatically.
 
 ## FAQ
 
-**Does this replace Codex permissions?** Hooks add workflow checks on supported lifecycle events. Codex permissions and hook trust still apply.
+**Does this replace Codex permissions?** No. Hooks add workflow guardrails on supported lifecycle events; Codex permissions and hook trust still apply.
 
-**Why is my model missing?** Start Codex to refresh its model cache, then run `models` or `sync --interactive`. Select an alternate cache with `--models-cache PATH` when needed.
+**Why is my model missing?** Start Codex to refresh `models_cache.json`, then run `models` or `sync --interactive`. Use `--models-cache PATH` if needed.
 
-**Do I need Python?** No. The Go executable contains both the installer and the hook runtime with no external runtime dependencies.
+**Do I need Python or Node.js?** No. The Go binary contains both the installer and hook runtime with zero external dependencies.
 
-**Why is a Windows hook encoded?** Simple paths use a direct command. Paths containing spaces use the readable `<System32>\cmd.exe /d /v:off /c call "<exe>" hook --codex-home "<home>"` command. Paths containing other shell-significant characters use `EncodedCommand` with the system PowerShell executable. The system shell paths are resolved directly, not through `PATH`.
+**Why is a Windows hook encoded?** Simple paths use a direct command. Paths with spaces use `<System32>\cmd.exe /d /v:off /c call "<exe>" hook --codex-home "<home>"`. Paths with other shell-significant characters use `EncodedCommand` with the system PowerShell executable resolved directly (not via `PATH`).
 
-## Build and test
+## Build and Test
 
-Go 1.26 is needed to build from source.
+Requires Go 1.26+:
 
 ```sh
 go test ./...
@@ -83,4 +168,4 @@ go vet ./...
 go build -o codex-orch ./cmd/codex-orch
 ```
 
-Pushing a `v*` tag runs the tests and builds six platform archives. After those jobs succeed, the workflow creates a draft GitHub Release, uploads the archives, scripts and `SHA256SUMS`, then publishes the release. A rerun stops if the release already exists. Inspect an incomplete draft before retrying. See [LICENSE](LICENSE).
+Pushing a `v*` tag runs the CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest`), builds 6 platform archives (`windows`/`linux`/`darwin` × `amd64`/`arm64`), generates `SHA256SUMS`, and publishes a GitHub Release. See [LICENSE](LICENSE).
