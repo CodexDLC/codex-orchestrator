@@ -9,7 +9,7 @@
 **Plan, delegate, and review Codex work with mechanical lifecycle hooks.**  
 One zero-dependency Go binary installs the agent roles and enforces boundaries at runtime across Codex Desktop, CLI, and IDE.
 
-[Русская версия](README.ru.md) · [Changelog (v0.3.0)](CHANGELOG.md#v030) · [Releases](https://github.com/CodexDLC/codex-orchestrator/releases)
+[Русская версия](README.ru.md) · [Changelog (v0.3.1)](CHANGELOG.md#v031) · [Releases](https://github.com/CodexDLC/codex-orchestrator/releases)
 
 ```text
 [Plan] --> [Delegate] --> [Review] --> [Accept]
@@ -27,7 +27,7 @@ Prompt instructions alone don't stop an agent from editing code directly, instal
 | Turn ends without reviewing code changes | `Stop` compares real SHA-256 file snapshots (ignoring no-ops and Markdown-only edits) and requires `reviewer` |
 | Reviewer has to hunt through a dirty repo | `SubagentStart` auto-injects a bounded diff with `[Diff Summary]` and bloat/dependency warnings |
 | Agents over-engineer or add unapproved packages | `minimal_diff_mode` injects a reuse-first checklist + `PreToolUse` blocks new package installs until `/allow-deps` |
-| Runaway swarm loops burn weekly quota | Guarded prefixes (`egm-*`) are capped at 1 wave per explicit prompt; new subagent spawns are capped at 15 per prompt |
+| Runaway swarm loops burn weekly quota | New subagent spawns are capped at 15 per prompt; optional `guarded_agent_prefixes` caps custom multi-agent swarms at 1 wave per explicit prompt |
 | Model names change | Roles live in `orchestrator.toml` and `models_cache.json` is checked for additions/removals on startup |
 
 ---
@@ -67,10 +67,10 @@ The lead **always** provides a goal, plan, `owned_files`, checks, and acceptance
 [Task-scoped diff] Changed files: ...
 ```
 
-**3. Runaway swarm guard (`SubagentStart` / `PreToolUse`)** — prevents accidental multi-wave `egm-*` loops:
+**3. Runaway swarm guard (`SubagentStart` / `PreToolUse`)** — when `guarded_agent_prefixes` is configured (e.g. `["swarm-"]`), prevents accidental multi-wave loops:
 
 ```text
-[BLOCKED] Orchestrator: EGM wave limit reached for this user prompt. Present results to the user instead of re-running EGM.
+[BLOCKED] Orchestrator: guarded wave limit reached for this user prompt. Present results to the user instead of re-running.
 ```
 
 ---
@@ -109,7 +109,7 @@ Open **Codex Settings → Code → Hooks** (or `/hooks` in CLI), trust the regis
 | `/no-review` | Skip the review reminder for current edits |
 | `/minimal <off\|lite\|full\|ultra>` | Switch minimal-diff discipline mode |
 | `/allow-deps` | Allow new package installation for the current turn |
-| `/allow-egm` | Allow one guarded EGM wave for the current prompt |
+| `/allow-swarm` | Allow one guarded swarm wave for the current prompt (when `guarded_agent_prefixes` is set) |
 | `/allow-more [N]` | Extend the subagent spawn budget for the current prompt |
 
 ### CLI commands
@@ -134,9 +134,9 @@ denied_root_paths = ["AGENTS.md", "SKILL.md"]
 minimal_diff_mode = "full"        # off | lite | full | ultra
 require_dep_approval = true
 diff_warn_lines = 250
-guarded_agent_prefixes = ["egm-"]
-max_egm_waves_per_prompt = 1
-egm_require_user_prompt = true
+guarded_agent_prefixes = []         # optional, e.g. ["swarm-", "review-"]
+max_guarded_waves_per_prompt = 1
+guarded_require_user_prompt = true
 max_subagents_per_prompt = 15
 stop_gate_enabled = true
 notify_new_models = true

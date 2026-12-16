@@ -45,9 +45,9 @@ type state struct {
 	RemindedHash         string            `json:"reminded_hash,omitempty"`
 	LastReviewedSnapshot map[string]string `json:"last_reviewed_snapshot,omitempty"`
 	PromptSubagents      int               `json:"prompt_subagents"`
-	PromptEGMWaves       int               `json:"prompt_egm_waves"`
-	EGMWaveActive        bool              `json:"egm_wave_active"`
-	PromptAllowsEGM      bool              `json:"prompt_allows_egm"`
+	PromptGuardedWaves   int               `json:"prompt_guarded_waves"`
+	GuardedWaveActive    bool              `json:"guarded_wave_active"`
+	PromptAllowsGuarded  bool              `json:"prompt_allows_guarded"`
 	ExtraSubagentBudget  int               `json:"extra_subagent_budget"`
 	Agents               map[string]agent  `json:"agents"`
 	Baseline             map[string]string `json:"baseline"`

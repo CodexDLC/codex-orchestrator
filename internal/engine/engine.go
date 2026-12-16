@@ -237,9 +237,13 @@ func sessionContext(cfg core.Config, s *state) string {
 	if g := minimalGuidance(m, cfg.Language, true); g != "" {
 		minLine = "\n- " + g
 	}
+	directives := "`/direct`, `/direct-chat`, `/orch`, `/no-review`, `/minimal <off|lite|full|ultra>`, `/allow-deps`, `/allow-more`"
+	if len(cfg.GuardedAgentPrefixes) > 0 {
+		directives += ", `/allow-swarm`"
+	}
 	return message(cfg,
-		"Orchestrator mode is active.\n- The lead is read-only except configured Markdown/plan/task files.\n- Configured subagents:\n"+strings.Join(roles, "\n")+"\n- Delegate with a goal, plan, `owned_files`, checks and `Re-plan if:` triggers.\n- Reuse a warm subagent for follow-up fixes or adjacent work in the same domain/subsystem (where it already holds context, skills, and cache); start a fresh subagent for unrelated or isolated areas. Keep `reviewer` independent from the author.\n- Give `reviewer` the requirements and actual check results. The task diff and summary are supplied automatically."+minLine+"\n- Directives: `/direct`, `/direct-chat`, `/orch`, `/no-review`, `/minimal <off|lite|full|ultra>`, `/allow-deps`, `/allow-egm`, `/allow-more`.",
-		"Режим Orchestrator активен.\n- Ведущий работает в режиме read-only, кроме разрешённых Markdown-файлов, планов и задач.\n- Доступные роли субагентов:\n"+strings.Join(roles, "\n")+"\n- Передавай исполнителю цель, план, `owned_files`, проверки и условия `Re-plan if:`.\n- Переиспользуй уже запущенного субагента для доработок и смежных задач в той же области (где у него уже есть контекст, навыки и кэш); для независимых областей запускай свежего агента с нулевым контекстом. `reviewer` всегда должен быть независимым от автора.\n- Для `reviewer` передавай требования и результаты проверок. Дифф задачи и сводка подставятся автоматически."+minLine+"\n- Команды: `/direct`, `/direct-chat`, `/orch`, `/no-review`, `/minimal <off|lite|full|ultra>`, `/allow-deps`, `/allow-egm`, `/allow-more`.")
+		"Orchestrator mode is active.\n- The lead is read-only except configured Markdown/plan/task files.\n- Configured subagents:\n"+strings.Join(roles, "\n")+"\n- Delegate with a goal, plan, `owned_files`, checks and `Re-plan if:` triggers.\n- Reuse a warm subagent for follow-up fixes or adjacent work in the same domain/subsystem (where it already holds context, skills, and cache); start a fresh subagent for unrelated or isolated areas. Keep `reviewer` independent from the author.\n- Give `reviewer` the requirements and actual check results. The task diff and summary are supplied automatically."+minLine+"\n- Directives: "+directives+".",
+		"Режим Orchestrator активен.\n- Ведущий работает в режиме read-only, кроме разрешённых Markdown-файлов, планов и задач.\n- Доступные роли субагентов:\n"+strings.Join(roles, "\n")+"\n- Передавай исполнителю цель, план, `owned_files`, проверки и условия `Re-plan if:`.\n- Переиспользуй уже запущенного субагента для доработок и смежных задач в той же области (где у него уже есть контекст, навыки и кэш); для независимых областей запускай свежего агента с нулевым контекстом. `reviewer` всегда должен быть независимым от автора.\n- Для `reviewer` передавай требования и результаты проверок. Дифф задачи и сводка подставятся автоматически."+minLine+"\n- Команды: "+directives+".")
 }
 
 const modelNoticeLockTimeout = 250 * time.Millisecond
@@ -337,20 +341,20 @@ func dispatch(p map[string]any, paths core.Paths, cfg core.Config, s *state) (ma
 			s.DirectTurn = ""
 			s.AllowDepsTurn = ""
 			s.PromptSubagents = 0
-			s.PromptEGMWaves = 0
-			s.EGMWaveActive = false
+			s.PromptGuardedWaves = 0
+			s.GuardedWaveActive = false
 			s.ExtraSubagentBudget = 0
-			s.PromptAllowsEGM = promptAllowsEGM(prompt)
+			s.PromptAllowsGuarded = promptAllowsGuarded(prompt, cfg)
 			return contextOutput(event, sessionContext(cfg, s)), s, nil
 		}
 		if s == nil {
 			return nil, nil, nil
 		}
 		s.PromptSubagents = 0
-		s.PromptEGMWaves = 0
-		s.EGMWaveActive = false
+		s.PromptGuardedWaves = 0
+		s.GuardedWaveActive = false
 		s.ExtraSubagentBudget = 0
-		s.PromptAllowsEGM = promptAllowsEGM(prompt)
+		s.PromptAllowsGuarded = promptAllowsGuarded(prompt, cfg)
 		if s.DirectTurn != "" && s.DirectTurn != turn {
 			s.DirectTurn = ""
 		}
@@ -384,9 +388,9 @@ func dispatch(p map[string]any, paths core.Paths, cfg core.Config, s *state) (ma
 		case cmd == "/allow-deps":
 			s.AllowDepsTurn = turn
 			return contextOutput(event, message(cfg, "Dependency installation allowed for this turn.", "Установка зависимостей разрешена на этот ход.")), s, nil
-		case cmd == "/allow-egm":
-			s.PromptAllowsEGM = true
-			return contextOutput(event, message(cfg, "One EGM wave allowed for this prompt.", "Разрешена одна волна EGM для этого запроса.")), s, nil
+		case cmd == "/allow-swarm":
+			s.PromptAllowsGuarded = true
+			return contextOutput(event, message(cfg, "One guarded swarm wave allowed for this prompt.", "Разрешена одна волна защищённых агентов для этого запроса.")), s, nil
 		case cmd == "/allow-more":
 			add := cfg.MaxSubagentsPerPrompt
 			if add < 10 {
@@ -408,14 +412,14 @@ func dispatch(p map[string]any, paths core.Paths, cfg core.Config, s *state) (ma
 			prev, existed := s.Agents[agentID]
 			reused := agentID != "" && existed
 			if isGuardedAgent(agentType, cfg) {
-				if cfg.EGMRequireUserPrompt && !s.PromptAllowsEGM {
-					blockedReason = message(cfg, "Orchestrator: guarded agent `"+agentType+"` requires an explicit user request or `/allow-egm`.", "Orchestrator: запуск `"+agentType+"` требует явного запроса пользователя или `/allow-egm`.")
-				} else if !s.EGMWaveActive {
-					if cfg.MaxEGMWavesPerPrompt > 0 && s.PromptEGMWaves >= cfg.MaxEGMWavesPerPrompt {
-						blockedReason = message(cfg, "Orchestrator: EGM wave limit reached for this user prompt. Present results to the user instead of re-running EGM.", "Orchestrator: лимит волн EGM для этого запроса исчерпан. Отчитайся пользователю, не перезапускай EGM.")
+				if cfg.GuardedRequireUserPrompt && !s.PromptAllowsGuarded {
+					blockedReason = message(cfg, "Orchestrator: guarded agent `"+agentType+"` requires an explicit user request or `/allow-swarm`.", "Orchestrator: запуск `"+agentType+"` требует явного запроса пользователя или `/allow-swarm`.")
+				} else if !s.GuardedWaveActive {
+					if cfg.MaxGuardedWavesPerPrompt > 0 && s.PromptGuardedWaves >= cfg.MaxGuardedWavesPerPrompt {
+						blockedReason = message(cfg, "Orchestrator: guarded wave limit reached for this user prompt. Present results to the user instead of re-running.", "Orchestrator: лимит волн защищённых агентов для этого запроса исчерпан. Отчитайся пользователю и не перезапускай рой.")
 					} else {
-						s.EGMWaveActive = true
-						s.PromptEGMWaves++
+						s.GuardedWaveActive = true
+						s.PromptGuardedWaves++
 					}
 				}
 			} else if !reused {
@@ -531,11 +535,11 @@ func dispatch(p map[string]any, paths core.Paths, cfg core.Config, s *state) (ma
 		}
 		if spawnType := spawnedAgentType(tool, p["tool_input"]); spawnType != "" {
 			if isGuardedAgent(spawnType, cfg) {
-				if cfg.EGMRequireUserPrompt && !s.PromptAllowsEGM {
-					return deny(message(cfg, "Orchestrator: guarded agent `"+spawnType+"` requires an explicit user request or `/allow-egm`.", "Orchestrator: запуск `"+spawnType+"` требует явного запроса пользователя или `/allow-egm`.")), nil, nil
+				if cfg.GuardedRequireUserPrompt && !s.PromptAllowsGuarded {
+					return deny(message(cfg, "Orchestrator: guarded agent `"+spawnType+"` requires an explicit user request or `/allow-swarm`.", "Orchestrator: запуск `"+spawnType+"` требует явного запроса пользователя или `/allow-swarm`.")), nil, nil
 				}
-				if !s.EGMWaveActive && cfg.MaxEGMWavesPerPrompt > 0 && s.PromptEGMWaves >= cfg.MaxEGMWavesPerPrompt {
-					return deny(message(cfg, "Orchestrator: EGM wave limit reached for this user prompt.", "Orchestrator: лимит волн EGM для этого запроса исчерпан.")), nil, nil
+				if !s.GuardedWaveActive && cfg.MaxGuardedWavesPerPrompt > 0 && s.PromptGuardedWaves >= cfg.MaxGuardedWavesPerPrompt {
+					return deny(message(cfg, "Orchestrator: guarded wave limit reached for this user prompt.", "Orchestrator: лимит волн защищённых агентов для этого запроса исчерпан.")), nil, nil
 				}
 			} else {
 				limit := cfg.MaxSubagentsPerPrompt + s.ExtraSubagentBudget
@@ -570,7 +574,7 @@ func dispatch(p map[string]any, paths core.Paths, cfg core.Config, s *state) (ma
 					}
 				}
 				if !stillActive {
-					s.EGMWaveActive = false
+					s.GuardedWaveActive = false
 				}
 			}
 			if roleKind(agentType, cfg) == "reviewer" && known && a.Type == agentType {

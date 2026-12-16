@@ -26,7 +26,6 @@ var mutations = []*regexp.Regexp{
 }
 var safeRedirect = regexp.MustCompile(`(?i)([12]>&[12]|[12]?>\s*\$null\b|[12]?>\s*/dev/null\b|[12]?>\s*NUL\b|->|=>|>=|<=)`)
 var searchPrefix = regexp.MustCompile(`(?i)^\s*(rg|grep|select-string|findstr)\b`)
-var egmPromptPattern = regexp.MustCompile(`(?i)(^|[^a-zа-яё0-9_])(egm|егм)([^a-zа-яё0-9_]|$)`)
 
 func shellMutates(cmd string) bool {
 	var out strings.Builder
@@ -524,11 +523,22 @@ func isGuardedAgent(agentType string, cfg core.Config) bool {
 	return false
 }
 
-func promptAllowsEGM(prompt string) bool {
-	if strings.Contains(strings.ToLower(prompt), "/allow-egm") {
+func promptAllowsGuarded(prompt string, cfg core.Config) bool {
+	low := strings.ToLower(prompt)
+	if strings.Contains(low, "/allow-swarm") {
 		return true
 	}
-	return egmPromptPattern.MatchString(prompt)
+	for _, prefix := range cfg.GuardedAgentPrefixes {
+		stem := strings.TrimRight(strings.ToLower(strings.TrimSpace(prefix)), "-_:")
+		if stem == "" {
+			continue
+		}
+		pat := regexp.MustCompile(`(?i)(^|[^a-zа-яё0-9_])` + regexp.QuoteMeta(stem) + `([^a-zа-яё0-9_]|$)`)
+		if pat.MatchString(prompt) {
+			return true
+		}
+	}
+	return false
 }
 
 func spawnedAgentType(toolName string, input any) string {

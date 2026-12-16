@@ -9,7 +9,7 @@
 **Планируйте, делегируйте и проверяйте работу Codex через механические lifecycle-хуки.**  
 Один Go-бинарник без внешних зависимостей устанавливает роли агентов и контролирует границы в Codex Desktop, CLI и IDE.
 
-[English version](README.md) · [Что изменилось в v0.3.0](CHANGELOG.md#изменения-в-v030) · [Releases](https://github.com/CodexDLC/codex-orchestrator/releases)
+[English version](README.md) · [Что изменилось в v0.3.1](CHANGELOG.md#изменения-в-v031) · [Releases](https://github.com/CodexDLC/codex-orchestrator/releases)
 
 ```text
 [Plan] --> [Delegate] --> [Review] --> [Accept]
@@ -27,7 +27,7 @@
 | Ход завершается без ревью изменений кода | `Stop` сверяет реальный SHA-256 снимок файлов (игнорируя холостые команды и правки только `.md`) и требует `reviewer` |
 | Ревизору нужно искать правки в грязном репозитории | `SubagentStart` подставляет ограниченный дифф со сводкой `[Diff Summary]` и предупреждениями о раздувании/зависимостях |
 | Агенты переусложняют код или ставят лишние пакеты | `minimal_diff_mode` задаёт чеклист переиспользования + `PreToolUse` блокирует новые пакеты до `/allow-deps` |
-| Бесконечные волны роёв сжигают недельную квоту | Защищённые префиксы (`egm-`) ограничены 1 волной на явный запрос; лимит новых субагентов — 15 на промпт |
+| Бесконечные волны роёв сжигают недельную квоту | Лимит новых субагентов — 15 на промпт; опциональный `guarded_agent_prefixes` ограничивает кастомные рои 1 волной на явный запрос |
 | Модели меняются | Роли хранятся в `orchestrator.toml`, а `models_cache.json` проверяется на изменения при старте |
 
 ---
@@ -67,10 +67,10 @@
 [Task-scoped diff] Changed files: ...
 ```
 
-**3. Предохранитель от зацикливания роёв (`SubagentStart` / `PreToolUse`)** — останавливает повторную волну `egm-*` в том же ходе:
+**3. Предохранитель от зацикливания роёв (`SubagentStart` / `PreToolUse`)** — при настроенном `guarded_agent_prefixes` (например `["swarm-"]`) останавливает повторную волну в том же ходе:
 
 ```text
-[BLOCKED] Orchestrator: лимит волн EGM для этого запроса исчерпан. Отчитайся пользователю, не перезапускай EGM.
+[BLOCKED] Orchestrator: лимит волн защищённых агентов для этого запроса исчерпан. Отчитайся пользователю и не перезапускай рой.
 ```
 
 ---
@@ -109,7 +109,7 @@ sh install.sh
 | `/no-review` | Пропустить напоминание о ревизии для текущих правок |
 | `/minimal <off\|lite\|full\|ultra>` | Переключить режим минимального диффа |
 | `/allow-deps` | Разрешить установку новых пакетов на текущий ход |
-| `/allow-egm` | Разрешить одну волну EGM для текущего запроса |
+| `/allow-swarm` | Разрешить одну волну защищённых агентов для текущего запроса (если задан `guarded_agent_prefixes`) |
 | `/allow-more [N]` | Увеличить лимит субагентов для текущего запроса |
 
 ### Команды CLI
@@ -134,9 +134,9 @@ denied_root_paths = ["AGENTS.md", "SKILL.md"]
 minimal_diff_mode = "full"        # off | lite | full | ultra
 require_dep_approval = true
 diff_warn_lines = 250
-guarded_agent_prefixes = ["egm-"]
-max_egm_waves_per_prompt = 1
-egm_require_user_prompt = true
+guarded_agent_prefixes = []         # опционально, например ["swarm-", "review-"]
+max_guarded_waves_per_prompt = 1
+guarded_require_user_prompt = true
 max_subagents_per_prompt = 15
 stop_gate_enabled = true
 notify_new_models = true

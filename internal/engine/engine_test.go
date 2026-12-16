@@ -1100,54 +1100,67 @@ func TestDependencyApprovalGateAndDiffTelemetry(t *testing.T) {
 	}
 }
 
-func TestEGMAndSubagentBudgetGuardrails(t *testing.T) {
+func TestGuardedWaveAndSubagentBudgetGuardrails(t *testing.T) {
 	paths, cwd := setup(t)
+	cfg, err := core.LoadConfig(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Default GuardedAgentPrefixes is empty; opt in to guarded prefix in config.
+	if len(cfg.GuardedAgentPrefixes) != 0 {
+		t.Fatalf("expected empty default guarded_agent_prefixes, got %v", cfg.GuardedAgentPrefixes)
+	}
+	cfg.GuardedAgentPrefixes = []string{"swarm-"}
+	if err := core.SaveConfig(paths, cfg); err != nil {
+		t.Fatal(err)
+	}
+
 	ss := event("SessionStart", "budget")
 	ss["source"] = "startup"
 	call(t, paths, ss)
 
-	// 1. Unrequested EGM is blocked.
+	// 1. Unrequested guarded agent is blocked.
 	up := event("UserPromptSubmit", "budget")
 	up["turn_id"], up["prompt"] = "t1", "Fix the bug"
 	call(t, paths, up)
 
-	egmStart := event("SubagentStart", "budget")
-	egmStart["agent_id"], egmStart["agent_type"], egmStart["cwd"] = "egm-1", "egm-design", cwd
-	res := call(t, paths, egmStart)
+	guardedStart := event("SubagentStart", "budget")
+	guardedStart["agent_id"], guardedStart["agent_type"], guardedStart["cwd"] = "sw-1", "swarm-design", cwd
+	res := call(t, paths, guardedStart)
 	ctx := res["hookSpecificOutput"].(map[string]any)["additionalContext"].(string)
 	if !strings.Contains(ctx, "requires an explicit user request") {
-		t.Fatalf("expected unrequested EGM block, got: %s", ctx)
+		t.Fatalf("expected unrequested guarded agent block, got: %s", ctx)
 	}
-	egmTool := event("PreToolUse", "budget")
-	egmTool["agent_id"], egmTool["agent_type"], egmTool["cwd"] = "egm-1", "egm-design", cwd
-	egmTool["tool_name"], egmTool["tool_input"] = "Bash", map[string]any{"command": "ls"}
-	if got := call(t, paths, egmTool); got["hookSpecificOutput"].(map[string]any)["permissionDecision"] != "deny" {
-		t.Fatalf("blocked EGM agent was allowed tool call: %v", got)
+	guardedTool := event("PreToolUse", "budget")
+	guardedTool["agent_id"], guardedTool["agent_type"], guardedTool["cwd"] = "sw-1", "swarm-design", cwd
+	guardedTool["tool_name"], guardedTool["tool_input"] = "Bash", map[string]any{"command": "ls"}
+	if got := call(t, paths, guardedTool); got["hookSpecificOutput"].(map[string]any)["permissionDecision"] != "deny" {
+		t.Fatalf("blocked guarded agent was allowed tool call: %v", got)
 	}
 
-	// 2. Prompt mentioning EGM allows 1st parallel wave, blocks 2nd wave.
-	up["turn_id"], up["prompt"] = "t2", "Review this plan with EGM"
+	// 2. Prompt mentioning swarm or /allow-swarm allows 1st parallel wave, blocks 2nd wave.
+	up["turn_id"], up["prompt"] = "t2", "/allow-swarm review this plan"
 	call(t, paths, up)
-	for _, id := range []string{"egm-a", "egm-b"} {
+	for _, id := range []string{"sw-a", "sw-b"} {
 		p := event("SubagentStart", "budget")
-		p["agent_id"], p["agent_type"], p["cwd"] = id, "egm-design", cwd
+		p["agent_id"], p["agent_type"], p["cwd"] = id, "swarm-design", cwd
 		r := call(t, paths, p)
 		if r != nil {
 			if out, ok := r["hookSpecificOutput"].(map[string]any); ok && strings.Contains(out["additionalContext"].(string), "limit reached") {
-				t.Fatalf("first parallel EGM wave was blocked: %v", r)
+				t.Fatalf("first parallel guarded wave was blocked: %v", r)
 			}
 		}
 	}
-	for _, id := range []string{"egm-a", "egm-b"} {
+	for _, id := range []string{"sw-a", "sw-b"} {
 		p := event("SubagentStop", "budget")
-		p["agent_id"], p["agent_type"], p["cwd"] = id, "egm-design", cwd
+		p["agent_id"], p["agent_type"], p["cwd"] = id, "swarm-design", cwd
 		call(t, paths, p)
 	}
-	egmSecond := event("SubagentStart", "budget")
-	egmSecond["agent_id"], egmSecond["agent_type"], egmSecond["cwd"] = "egm-c", "egm-style", cwd
-	res2 := call(t, paths, egmSecond)
+	guardedSecond := event("SubagentStart", "budget")
+	guardedSecond["agent_id"], guardedSecond["agent_type"], guardedSecond["cwd"] = "sw-c", "swarm-style", cwd
+	res2 := call(t, paths, guardedSecond)
 	if !strings.Contains(res2["hookSpecificOutput"].(map[string]any)["additionalContext"].(string), "wave limit reached") {
-		t.Fatalf("second EGM wave was not blocked: %v", res2)
+		t.Fatalf("second guarded wave was not blocked: %v", res2)
 	}
 
 	// 3. Subagent budget blocks >15 new spawns, but warm reuse does not consume budget, and /allow-more extends it.
