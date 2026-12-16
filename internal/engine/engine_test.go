@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,7 +285,7 @@ func TestSensitiveDirectoriesAreExcluded(t *testing.T) {
 	s.ShellChanged = true
 	capture(s, root, "*** Update File: secrets/config.json\n+private-data\n*** Update File: tokens/data.txt\n+private-data")
 	b, _ := json.Marshal(s)
-	diff := reviewContext(root, s, 6000, "en")
+	diff := reviewContext(root, s, 6000, 250, "en")
 	if strings.Contains(string(b), "private-data") || strings.Contains(string(b), "secrets/") || strings.Contains(diff, "private-data") || strings.Contains(diff, "tokens/") {
 		t.Fatalf("sensitive directory leaked: %s / %s", b, diff)
 	}
@@ -322,7 +323,7 @@ func TestCapturedMovePreservesHunksAndPriorDirtyPrivacy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "new.go"), []byte("earlier private work\ncurrent change\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	diff := reviewContext(root, s, 6000, "en")
+	diff := reviewContext(root, s, 6000, 250, "en")
 	if !strings.Contains(diff, "+current change") || !strings.Contains(diff, "*** Move to: new.go") {
 		t.Fatalf("rename hunks missing: %s", diff)
 	}
@@ -362,7 +363,7 @@ func TestCapturedMoveCleanFileIncludesChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "new.go"), []byte("updated\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if diff := reviewContext(root, s, 6000, "en"); !strings.Contains(diff, "updated") || !strings.Contains(diff, "new.go") {
+	if diff := reviewContext(root, s, 6000, 250, "en"); !strings.Contains(diff, "updated") || !strings.Contains(diff, "new.go") {
 		t.Fatalf("clean rename missing: %s", diff)
 	}
 }
@@ -705,7 +706,7 @@ func TestPatchPrivacyAndBudget(t *testing.T) {
 		t.Fatalf("unexpected sections: %#v", s.Patches)
 	}
 	for _, n := range []int{1, 5, 12, 100} {
-		if got := reviewContext(cwd, s, n, "ru"); utf8.RuneCountInString(got) > n {
+		if got := reviewContext(cwd, s, n, 250, "ru"); utf8.RuneCountInString(got) > n {
 			t.Fatalf("budget exceeded %d", n)
 		}
 	}
@@ -772,7 +773,7 @@ func TestReviewFromNestedDirectoryAndRenamedDeletedFiles(t *testing.T) {
 	}
 	gitRun("add", "--all")
 	s.ShellChanged = true
-	result := reviewContext(cwd, s, 6000, "en")
+	result := reviewContext(cwd, s, 6000, 250, "en")
 	if !strings.Contains(result, "nested/new.txt") || !strings.Contains(result, "nested/deleted.txt") {
 		t.Fatalf("nested changes missing: %s", result)
 	}
@@ -790,7 +791,7 @@ func TestNoBaselineDoesNotExposePreexistingFiles(t *testing.T) {
 	}
 	s := newState("id", "sol", testConfig())
 	s.ShellChanged = true
-	if got := reviewContext(root, s, 6000, "en"); strings.Contains(got, "prior private work") || strings.Contains(got, "existing.txt") {
+	if got := reviewContext(root, s, 6000, 250, "en"); strings.Contains(got, "prior private work") || strings.Contains(got, "existing.txt") {
 		t.Fatalf("unrelated file exposed: %s", got)
 	}
 }
@@ -831,10 +832,10 @@ func TestSensitiveSymlinkTargetExcluded(t *testing.T) {
 
 func TestImplementationReminders(t *testing.T) {
 	paths, cwd := setup(t)
-	for name, marker := range map[string]string{"coder": "strictly", "coder_deep": "local technical", "coder_expert": "Plan independently"} {
+	for name, marker := range map[string]string{"executor": "strictly", "specialist": "local technical", "expert": "Evaluate"} {
 		p := event("SubagentStart", name)
 		p["agent_id"], p["agent_type"], p["cwd"] = name, name, cwd
-		if name == "coder_expert" {
+		if name == "expert" {
 			p["model"] = "gpt-6.3-astra"
 		}
 		result := call(t, paths, p)
@@ -856,5 +857,323 @@ func TestCaptureThroughDirectoryAlias(t *testing.T) {
 	capture(s, alias, "*** Update File: old.go\n*** Move to: new.go\n+hello\n")
 	if len(s.Patches) != 1 || !strings.Contains(s.Patches[0].Text, "*** Move to: new.go") {
 		t.Fatalf("missing move: %+v", s.Patches)
+	}
+}
+
+func TestMarkdownAllowedAndDeniedRootPaths(t *testing.T) {
+	paths, cwd := setup(t)
+	s := event("SessionStart", "md-policy")
+	s["source"] = "startup"
+	call(t, paths, s)
+
+	allowPatch := func(patch string, wantAllow bool) {
+		t.Helper()
+		p := event("PreToolUse", "md-policy")
+		p["cwd"] = cwd
+		p["tool_name"] = "apply_patch"
+		p["tool_input"] = patch
+		got := call(t, paths, p)
+		denied := false
+		if out, ok := got["hookSpecificOutput"].(map[string]any); ok && out["permissionDecision"] == "deny" {
+			denied = true
+		}
+		if denied == wantAllow {
+			t.Fatalf("patch %q: denied=%v, wantAllow=%v (%v)", patch, denied, wantAllow, got)
+		}
+	}
+
+	allowPatch("*** Add File: docs/guide.md\n+hello", true)
+	allowPatch("*** Update File: README.md\n*** Move to: docs/README.md\n+hello", true)
+	allowPatch("*** Update File: AGENTS.md\n+override", false)
+	allowPatch("*** Update File: .claude/skills/my-skill/SKILL.md\n+override", false)
+	allowPatch("*** Update File: docs/guide.md\n+ok\n*** Update File: main.py\n+code", false)
+}
+
+func TestAllowedLeadShell(t *testing.T) {
+	cfg := core.DefaultConfig()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "docs", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "mixed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.md"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "sub", "b.md"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "mixed", "c.md"), []byte("c"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "mixed", "main.go"), []byte("package main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		cmd  string
+		want bool
+	}{
+		{"mv a.md docs/a.md", true},
+		{"Copy-Item -Path a.md -Destination docs/copy.md", true},
+		{"Rename-Item -Path docs/sub/b.md -NewName b2.md", true},
+		{"Move-Item docs/sub docs/sub2", true},
+		{"Remove-Item a.md", true},
+		{"Move-Item mixed mixed2", false},
+		{"mv a.md main.go", false},
+		{"mv AGENTS.md docs/AGENTS.md", false},
+		{"mv a.md ../outside.md", false},
+		{"mv a.md docs/a.md && rm main.go", false},
+		{"Copy-Item a.md docs/b.md; echo hi", false},
+	}
+	for _, tc := range cases {
+		if got := allowedLeadShell(tc.cmd, root, cfg); got != tc.want {
+			t.Errorf("allowedLeadShell(%q) = %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+func TestSnapshotStopHookAndReusedReviewer(t *testing.T) {
+	paths, root := setupGit(t)
+	if err := os.WriteFile(filepath.Join(root, "app.go"), []byte("package app\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# Doc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "app.go", "README.md")
+	runGit(t, root, "commit", "-m", "init")
+
+	ss := event("SessionStart", "snap")
+	ss["source"] = "startup"
+	call(t, paths, ss)
+
+	// No-op bash command that didn't change disk must not trigger Stop-gate.
+	startExec := event("SubagentStart", "snap")
+	startExec["agent_id"], startExec["agent_type"], startExec["cwd"] = "exec-1", "executor", root
+	call(t, paths, startExec)
+
+	noop := event("PreToolUse", "snap")
+	noop["agent_id"], noop["agent_type"], noop["cwd"] = "exec-1", "executor", root
+	noop["tool_name"], noop["tool_input"] = "Bash", map[string]any{"command": "touch nonexistent"}
+	call(t, paths, noop)
+	if got := call(t, paths, stopEvent("snap", root)); len(got) != 0 {
+		t.Fatalf("no-op bash triggered Stop-gate: %v", got)
+	}
+
+	// Markdown-only edit by worker must not trigger Stop-gate.
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# Updated Doc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mdPatch := event("PreToolUse", "snap")
+	mdPatch["agent_id"], mdPatch["agent_type"], mdPatch["cwd"] = "exec-1", "executor", root
+	mdPatch["tool_name"], mdPatch["tool_input"] = "apply_patch", "*** Update File: README.md\n+# Updated Doc"
+	call(t, paths, mdPatch)
+	if got := call(t, paths, stopEvent("snap", root)); len(got) != 0 {
+		t.Fatalf("markdown-only edit triggered Stop-gate: %v", got)
+	}
+
+	// Code edit on disk triggers Stop-gate.
+	if err := os.WriteFile(filepath.Join(root, "app.go"), []byte("package app\nfunc X() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	codePatch := event("PreToolUse", "snap")
+	codePatch["agent_id"], codePatch["agent_type"], codePatch["cwd"] = "exec-1", "executor", root
+	codePatch["tool_name"], codePatch["tool_input"] = "apply_patch", "*** Update File: app.go\n+func X() {}"
+	call(t, paths, codePatch)
+	if got := call(t, paths, stopEvent("snap", root)); got["decision"] != "block" {
+		t.Fatalf("code edit did not trigger Stop-gate: %v", got)
+	}
+
+	// Round 1 review clears Stop-gate.
+	revStart := event("SubagentStart", "snap")
+	revStart["agent_id"], revStart["agent_type"], revStart["cwd"] = "rev-1", "reviewer", root
+	call(t, paths, revStart)
+	revStop := event("SubagentStop", "snap")
+	revStop["agent_id"], revStop["agent_type"], revStop["cwd"] = "rev-1", "reviewer", root
+	call(t, paths, revStop)
+	if got := call(t, paths, stopEvent("snap", root)); len(got) != 0 {
+		t.Fatalf("round 1 review did not clear Stop-gate: %v", got)
+	}
+
+	// Subsequent Markdown edit after review must not invalidate code review.
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("# Doc v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(t, paths, stopEvent("snap", root)); len(got) != 0 {
+		t.Fatalf("markdown edit after review triggered Stop-gate: %v", got)
+	}
+
+	// Round 2 code edit + reused reviewer agent_id (without a new SubagentStart) clears Stop-gate.
+	if err := os.WriteFile(filepath.Join(root, "app.go"), []byte("package app\nfunc X() int { return 1 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	call(t, paths, codePatch)
+	if got := call(t, paths, stopEvent("snap", root)); got["decision"] != "block" {
+		t.Fatalf("round 2 code edit did not trigger Stop-gate: %v", got)
+	}
+	call(t, paths, revStop)
+	if got := call(t, paths, stopEvent("snap", root)); len(got) != 0 {
+		t.Fatalf("reused reviewer did not clear Stop-gate: %v", got)
+	}
+}
+
+func stopEvent(id, cwd string) map[string]any {
+	p := event("Stop", id)
+	p["cwd"] = cwd
+	return p
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %s", args, out)
+	}
+}
+
+func setupGit(t *testing.T) (core.Paths, string) {
+	t.Helper()
+	paths, _ := setup(t)
+	root := t.TempDir()
+	runGit(t, root, "init", "-q")
+	runGit(t, root, "config", "user.email", "test@example.com")
+	runGit(t, root, "config", "user.name", "Test")
+	return paths, root
+}
+
+func TestDependencyApprovalGateAndDiffTelemetry(t *testing.T) {
+	paths, root := setupGit(t)
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ex\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "add", "go.mod")
+	runGit(t, root, "commit", "-m", "init")
+
+	ss := event("SessionStart", "deps")
+	ss["source"] = "startup"
+	call(t, paths, ss)
+
+	checkBash := func(turn, cmd string, wantAllow bool) {
+		t.Helper()
+		p := event("PreToolUse", "deps")
+		p["agent_id"], p["agent_type"], p["cwd"], p["turn_id"] = "exec-1", "executor", root, turn
+		p["tool_name"], p["tool_input"] = "Bash", map[string]any{"command": cmd}
+		got := call(t, paths, p)
+		denied := false
+		if out, ok := got["hookSpecificOutput"].(map[string]any); ok && out["permissionDecision"] == "deny" {
+			denied = true
+		}
+		if denied == wantAllow {
+			t.Fatalf("cmd %q: denied=%v, wantAllow=%v (%v)", cmd, denied, wantAllow, got)
+		}
+	}
+
+	checkBash("t1", "pip install requests", false)
+	checkBash("t1", "npm install lodash", false)
+	checkBash("t1", "go get github.com/pkg/errors", false)
+	checkBash("t1", "npm ci", true)
+	checkBash("t1", "npm install", true)
+	checkBash("t1", "pip install -r requirements.txt", true)
+	checkBash("t1", "go mod tidy", true)
+
+	// /allow-deps unlocks dependency installation for that turn.
+	up := event("UserPromptSubmit", "deps")
+	up["turn_id"], up["prompt"] = "t2", "/allow-deps"
+	call(t, paths, up)
+	checkBash("t2", "npm install lodash", true)
+
+	// Check diff summary & dependency warning in reviewContext.
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ex\nrequire foo v1.0.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newState("deps", "sol", testConfig())
+	captureBaseline(s, root)
+	s.Baseline["go.mod"] = "prior"
+	s.Files = []string{"go.mod"}
+	s.Patches = []patch{{File: "go.mod", Text: "--- go.mod\n+++ go.mod\n+require foo v1.0.0\n"}}
+	summary := reviewContext(root, s, 6000, 0, "en")
+	if !strings.Contains(summary, "[Diff Summary]") || !strings.Contains(summary, "[Dependency Change]") {
+		t.Fatalf("missing telemetry in reviewContext: %s", summary)
+	}
+}
+
+func TestEGMAndSubagentBudgetGuardrails(t *testing.T) {
+	paths, cwd := setup(t)
+	ss := event("SessionStart", "budget")
+	ss["source"] = "startup"
+	call(t, paths, ss)
+
+	// 1. Unrequested EGM is blocked.
+	up := event("UserPromptSubmit", "budget")
+	up["turn_id"], up["prompt"] = "t1", "Fix the bug"
+	call(t, paths, up)
+
+	egmStart := event("SubagentStart", "budget")
+	egmStart["agent_id"], egmStart["agent_type"], egmStart["cwd"] = "egm-1", "egm-design", cwd
+	res := call(t, paths, egmStart)
+	ctx := res["hookSpecificOutput"].(map[string]any)["additionalContext"].(string)
+	if !strings.Contains(ctx, "requires an explicit user request") {
+		t.Fatalf("expected unrequested EGM block, got: %s", ctx)
+	}
+	egmTool := event("PreToolUse", "budget")
+	egmTool["agent_id"], egmTool["agent_type"], egmTool["cwd"] = "egm-1", "egm-design", cwd
+	egmTool["tool_name"], egmTool["tool_input"] = "Bash", map[string]any{"command": "ls"}
+	if got := call(t, paths, egmTool); got["hookSpecificOutput"].(map[string]any)["permissionDecision"] != "deny" {
+		t.Fatalf("blocked EGM agent was allowed tool call: %v", got)
+	}
+
+	// 2. Prompt mentioning EGM allows 1st parallel wave, blocks 2nd wave.
+	up["turn_id"], up["prompt"] = "t2", "Review this plan with EGM"
+	call(t, paths, up)
+	for _, id := range []string{"egm-a", "egm-b"} {
+		p := event("SubagentStart", "budget")
+		p["agent_id"], p["agent_type"], p["cwd"] = id, "egm-design", cwd
+		r := call(t, paths, p)
+		if r != nil {
+			if out, ok := r["hookSpecificOutput"].(map[string]any); ok && strings.Contains(out["additionalContext"].(string), "limit reached") {
+				t.Fatalf("first parallel EGM wave was blocked: %v", r)
+			}
+		}
+	}
+	for _, id := range []string{"egm-a", "egm-b"} {
+		p := event("SubagentStop", "budget")
+		p["agent_id"], p["agent_type"], p["cwd"] = id, "egm-design", cwd
+		call(t, paths, p)
+	}
+	egmSecond := event("SubagentStart", "budget")
+	egmSecond["agent_id"], egmSecond["agent_type"], egmSecond["cwd"] = "egm-c", "egm-style", cwd
+	res2 := call(t, paths, egmSecond)
+	if !strings.Contains(res2["hookSpecificOutput"].(map[string]any)["additionalContext"].(string), "wave limit reached") {
+		t.Fatalf("second EGM wave was not blocked: %v", res2)
+	}
+
+	// 3. Subagent budget blocks >15 new spawns, but warm reuse does not consume budget, and /allow-more extends it.
+	up["turn_id"], up["prompt"] = "t3", "Do work"
+	call(t, paths, up)
+	for i := 0; i < 15; i++ {
+		p := event("SubagentStart", "budget")
+		p["agent_id"], p["agent_type"], p["cwd"] = fmt.Sprintf("w-%d", i), "executor", cwd
+		call(t, paths, p)
+	}
+	// Warm reuse of w-0 must succeed without hitting budget.
+	warm := event("SubagentStart", "budget")
+	warm["agent_id"], warm["agent_type"], warm["cwd"] = "w-0", "executor", cwd
+	if got := call(t, paths, warm); strings.Contains(got["hookSpecificOutput"].(map[string]any)["additionalContext"].(string), "budget reached") {
+		t.Fatalf("warm reuse consumed budget: %v", got)
+	}
+	// 16th new spawn must be blocked.
+	over := event("SubagentStart", "budget")
+	over["agent_id"], over["agent_type"], over["cwd"] = "w-15", "executor", cwd
+	if got := call(t, paths, over); !strings.Contains(got["hookSpecificOutput"].(map[string]any)["additionalContext"].(string), "budget reached") {
+		t.Fatalf("16th new subagent was not blocked: %v", got)
+	}
+	// /allow-more increases budget.
+	up["turn_id"], up["prompt"] = "t4", "/allow-more 5"
+	call(t, paths, up)
+	if got := call(t, paths, over); strings.Contains(got["hookSpecificOutput"].(map[string]any)["additionalContext"].(string), "budget reached") {
+		t.Fatalf("/allow-more did not extend budget: %v", got)
 	}
 }

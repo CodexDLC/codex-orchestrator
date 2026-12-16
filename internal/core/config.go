@@ -15,7 +15,7 @@ import (
 const ManagedMarker = "# managed-by: codex-orchestrator"
 
 // Version is overridden by the release build for a tagged version.
-var Version = "0.2.1"
+var Version = "0.3.0"
 
 var defaultLeadModelPatterns = []string{"sol", "astra", "opus", "pro"}
 var defaultWorkerModelPatterns = []string{"luna", "terra", "mini", "flash", "spark"}
@@ -26,6 +26,19 @@ var defaultAllowedRootPaths = []string{
 	"PLAN.md",
 	"PLANS.md",
 	"*.plan.md",
+	"*.md",
+}
+var defaultDeniedRootPaths = []string{"AGENTS.md", "SKILL.md"}
+var defaultGuardedAgentPrefixes = []string{"egm-"}
+
+// LegacyRoleMigrations maps v0.1/v0.2 role names to v0.3 role names.
+var LegacyRoleMigrations = map[string]string{
+	"explorer":      "researcher",
+	"coder":         "executor",
+	"coder_deep":    "specialist",
+	"coder_expert":  "expert",
+	"code_reviewer": "reviewer",
+	"task_reviewer": "reviewer",
 }
 
 var roleNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
@@ -38,7 +51,7 @@ var windowsDeviceNames = map[string]struct{}{
 	"LPT6": {}, "LPT7": {}, "LPT8": {}, "LPT9": {},
 }
 
-var allowedRoleKinds = map[string]struct{}{"coder": {}, "readonly": {}, "reviewer": {}}
+var allowedRoleKinds = map[string]struct{}{"coder": {}, "worker": {}, "readonly": {}, "reviewer": {}}
 
 type Role struct {
 	Model           string `toml:"model"`
@@ -48,37 +61,53 @@ type Role struct {
 
 // Config contains the documented orchestrator settings and role assignments.
 type Config struct {
-	SchemaVersion       int             `toml:"schema_version"`
-	Language            string          `toml:"language"`
-	DefaultMode         string          `toml:"default_mode"`
-	ModelsCache         string          `toml:"models_cache,omitempty"`
-	LeadModelPatterns   []string        `toml:"lead_model_patterns"`
-	WorkerModelPatterns []string        `toml:"worker_model_patterns"`
-	AllowedRootPaths    []string        `toml:"allowed_root_paths"`
-	ReviewDiffMaxChars  int             `toml:"review_diff_max_chars"`
-	StopGateEnabled     bool            `toml:"stop_gate_enabled"`
-	NotifyNewModels     bool            `toml:"notify_new_models"`
-	Roles               map[string]Role `toml:"roles"`
+	SchemaVersion         int             `toml:"schema_version"`
+	Language              string          `toml:"language"`
+	DefaultMode           string          `toml:"default_mode"`
+	ModelsCache           string          `toml:"models_cache,omitempty"`
+	LeadModelPatterns     []string        `toml:"lead_model_patterns"`
+	WorkerModelPatterns   []string        `toml:"worker_model_patterns"`
+	AllowedRootPaths      []string        `toml:"allowed_root_paths"`
+	DeniedRootPaths       []string        `toml:"denied_root_paths"`
+	ReviewDiffMaxChars    int             `toml:"review_diff_max_chars"`
+	StopGateEnabled       bool            `toml:"stop_gate_enabled"`
+	NotifyNewModels       bool            `toml:"notify_new_models"`
+	MinimalDiffMode       string          `toml:"minimal_diff_mode"`
+	RequireDepApproval    bool            `toml:"require_dep_approval"`
+	DiffWarnLines         int             `toml:"diff_warn_lines"`
+	GuardedAgentPrefixes  []string        `toml:"guarded_agent_prefixes"`
+	MaxEGMWavesPerPrompt  int             `toml:"max_egm_waves_per_prompt"`
+	EGMRequireUserPrompt  bool            `toml:"egm_require_user_prompt"`
+	MaxSubagentsPerPrompt int             `toml:"max_subagents_per_prompt"`
+	Roles                 map[string]Role `toml:"roles"`
 }
 
 // DefaultConfig returns schema defaults without inventing role model assignments.
 func DefaultConfig() Config {
 	return Config{
-		SchemaVersion:       1,
-		Language:            "en",
-		DefaultMode:         "orchestrator",
-		LeadModelPatterns:   append([]string(nil), defaultLeadModelPatterns...),
-		WorkerModelPatterns: append([]string(nil), defaultWorkerModelPatterns...),
-		AllowedRootPaths:    append([]string(nil), defaultAllowedRootPaths...),
-		ReviewDiffMaxChars:  6000,
-		StopGateEnabled:     true,
-		NotifyNewModels:     true,
+		SchemaVersion:         1,
+		Language:              "en",
+		DefaultMode:           "orchestrator",
+		LeadModelPatterns:     append([]string(nil), defaultLeadModelPatterns...),
+		WorkerModelPatterns:   append([]string(nil), defaultWorkerModelPatterns...),
+		AllowedRootPaths:      append([]string(nil), defaultAllowedRootPaths...),
+		DeniedRootPaths:       append([]string(nil), defaultDeniedRootPaths...),
+		ReviewDiffMaxChars:    6000,
+		StopGateEnabled:       true,
+		NotifyNewModels:       true,
+		MinimalDiffMode:       "full",
+		RequireDepApproval:    true,
+		DiffWarnLines:         250,
+		GuardedAgentPrefixes:  append([]string(nil), defaultGuardedAgentPrefixes...),
+		MaxEGMWavesPerPrompt:  1,
+		EGMRequireUserPrompt:  true,
+		MaxSubagentsPerPrompt: 15,
 		Roles: map[string]Role{
-			"coder":         {ReasoningEffort: "xhigh", Kind: "coder"},
-			"coder_deep":    {ReasoningEffort: "high", Kind: "coder"},
-			"coder_expert":  {ReasoningEffort: "medium", Kind: "coder"},
-			"explorer":      {ReasoningEffort: "medium", Kind: "readonly"},
-			"code_reviewer": {ReasoningEffort: "high", Kind: "reviewer"},
+			"executor":   {ReasoningEffort: "xhigh", Kind: "coder"},
+			"specialist": {ReasoningEffort: "high", Kind: "coder"},
+			"expert":     {ReasoningEffort: "medium", Kind: "coder"},
+			"researcher": {ReasoningEffort: "medium", Kind: "readonly"},
+			"reviewer":   {ReasoningEffort: "high", Kind: "reviewer"},
 		},
 	}
 }
@@ -141,6 +170,9 @@ func configFromMap(raw map[string]any) (Config, error) {
 	if err := setStringList(raw, "allowed_root_paths", &cfg.AllowedRootPaths); err != nil {
 		return Config{}, err
 	}
+	if err := setStringList(raw, "denied_root_paths", &cfg.DeniedRootPaths); err != nil {
+		return Config{}, err
+	}
 	if value, ok := raw["review_diff_max_chars"]; ok {
 		parsed, valid := value.(int64)
 		if !valid || parsed < 1 {
@@ -153,6 +185,44 @@ func configFromMap(raw map[string]any) (Config, error) {
 	}
 	if err := setBool(raw, "notify_new_models", &cfg.NotifyNewModels); err != nil {
 		return Config{}, err
+	}
+	if err := setString(raw, "minimal_diff_mode", &cfg.MinimalDiffMode); err != nil {
+		return Config{}, err
+	}
+	switch cfg.MinimalDiffMode {
+	case "off", "lite", "full", "ultra":
+	default:
+		return Config{}, fmt.Errorf("minimal_diff_mode must be off, lite, full, or ultra")
+	}
+	if err := setBool(raw, "require_dep_approval", &cfg.RequireDepApproval); err != nil {
+		return Config{}, err
+	}
+	if value, ok := raw["diff_warn_lines"]; ok {
+		parsed, valid := value.(int64)
+		if !valid || parsed < 0 {
+			return Config{}, fmt.Errorf("diff_warn_lines must be a non-negative integer")
+		}
+		cfg.DiffWarnLines = int(parsed)
+	}
+	if err := setStringList(raw, "guarded_agent_prefixes", &cfg.GuardedAgentPrefixes); err != nil {
+		return Config{}, err
+	}
+	if value, ok := raw["max_egm_waves_per_prompt"]; ok {
+		parsed, valid := value.(int64)
+		if !valid || parsed < 0 {
+			return Config{}, fmt.Errorf("max_egm_waves_per_prompt must be a non-negative integer")
+		}
+		cfg.MaxEGMWavesPerPrompt = int(parsed)
+	}
+	if err := setBool(raw, "egm_require_user_prompt", &cfg.EGMRequireUserPrompt); err != nil {
+		return Config{}, err
+	}
+	if value, ok := raw["max_subagents_per_prompt"]; ok {
+		parsed, valid := value.(int64)
+		if !valid || parsed < 0 {
+			return Config{}, fmt.Errorf("max_subagents_per_prompt must be a non-negative integer")
+		}
+		cfg.MaxSubagentsPerPrompt = int(parsed)
 	}
 	rolesValue, ok := raw["roles"]
 	if !ok {
@@ -309,6 +379,22 @@ func EncodeConfig(paths Paths, cfg Config) ([]byte, error) {
 	if cfg.ReviewDiffMaxChars < 1 {
 		return nil, fmt.Errorf("review_diff_max_chars must be a positive integer")
 	}
+	switch cfg.MinimalDiffMode {
+	case "":
+		cfg.MinimalDiffMode = "full"
+	case "off", "lite", "full", "ultra":
+	default:
+		return nil, fmt.Errorf("minimal_diff_mode must be off, lite, full, or ultra")
+	}
+	if cfg.DiffWarnLines < 0 {
+		return nil, fmt.Errorf("diff_warn_lines must be a non-negative integer")
+	}
+	if cfg.MaxEGMWavesPerPrompt < 0 {
+		return nil, fmt.Errorf("max_egm_waves_per_prompt must be a non-negative integer")
+	}
+	if cfg.MaxSubagentsPerPrompt < 0 {
+		return nil, fmt.Errorf("max_subagents_per_prompt must be a non-negative integer")
+	}
 	if len(cfg.Roles) == 0 {
 		return nil, fmt.Errorf("at least one role assignment is required")
 	}
@@ -324,9 +410,25 @@ func EncodeConfig(paths Paths, cfg Config) ([]byte, error) {
 	raw["lead_model_patterns"] = cfg.LeadModelPatterns
 	raw["worker_model_patterns"] = cfg.WorkerModelPatterns
 	raw["allowed_root_paths"] = cfg.AllowedRootPaths
+	if cfg.DeniedRootPaths == nil {
+		raw["denied_root_paths"] = []string{}
+	} else {
+		raw["denied_root_paths"] = cfg.DeniedRootPaths
+	}
 	raw["review_diff_max_chars"] = cfg.ReviewDiffMaxChars
 	raw["stop_gate_enabled"] = cfg.StopGateEnabled
 	raw["notify_new_models"] = cfg.NotifyNewModels
+	raw["minimal_diff_mode"] = cfg.MinimalDiffMode
+	raw["require_dep_approval"] = cfg.RequireDepApproval
+	raw["diff_warn_lines"] = cfg.DiffWarnLines
+	if cfg.GuardedAgentPrefixes == nil {
+		raw["guarded_agent_prefixes"] = []string{}
+	} else {
+		raw["guarded_agent_prefixes"] = cfg.GuardedAgentPrefixes
+	}
+	raw["max_egm_waves_per_prompt"] = cfg.MaxEGMWavesPerPrompt
+	raw["egm_require_user_prompt"] = cfg.EGMRequireUserPrompt
+	raw["max_subagents_per_prompt"] = cfg.MaxSubagentsPerPrompt
 
 	existingRoles := map[string]any{}
 	if value, ok := raw["roles"]; ok {
@@ -344,9 +446,11 @@ func EncodeConfig(paths Paths, cfg Config) ([]byte, error) {
 	if err := validateRoleNameSet(existingRoleNames); err != nil {
 		return nil, err
 	}
-	if _, hasLegacy := existingRoles["task_reviewer"]; hasLegacy {
-		if _, hasCurrent := existingRoles["code_reviewer"]; hasCurrent {
-			return nil, fmt.Errorf("existing configuration contains both task_reviewer and code_reviewer")
+	for legacyName, targetName := range LegacyRoleMigrations {
+		if _, hasLegacy := existingRoles[legacyName]; hasLegacy {
+			if _, hasCurrent := existingRoles[targetName]; hasCurrent {
+				return nil, fmt.Errorf("existing configuration contains both %s and %s", legacyName, targetName)
+			}
 		}
 	}
 	roleNames := make([]string, 0, len(cfg.Roles))
@@ -377,12 +481,19 @@ func EncodeConfig(paths Paths, cfg Config) ([]byte, error) {
 			for key, value := range existing {
 				roleMap[key] = value
 			}
-		} else if name == "code_reviewer" {
-			if _, hasLegacy := cfg.Roles["task_reviewer"]; !hasLegacy {
-				if legacy, ok := existingRoles["task_reviewer"].(map[string]any); ok {
+		} else {
+			for legacyName, targetName := range LegacyRoleMigrations {
+				if targetName != name {
+					continue
+				}
+				if _, hasLegacy := cfg.Roles[legacyName]; hasLegacy {
+					continue
+				}
+				if legacy, ok := existingRoles[legacyName].(map[string]any); ok {
 					for key, value := range legacy {
 						roleMap[key] = value
 					}
+					break
 				}
 			}
 		}

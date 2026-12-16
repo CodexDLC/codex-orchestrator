@@ -13,9 +13,13 @@ import (
 )
 
 type agent struct {
-	Type           string `json:"type"`
-	Epoch          int    `json:"epoch"`
-	ReviewSequence int    `json:"review_sequence"`
+	Type           string            `json:"type"`
+	Epoch          int               `json:"epoch"`
+	ReviewSequence int               `json:"review_sequence"`
+	Active         bool              `json:"active"`
+	Blocked        bool              `json:"blocked,omitempty"`
+	BlockedReason  string            `json:"blocked_reason,omitempty"`
+	ReviewSnapshot map[string]string `json:"review_snapshot,omitempty"`
 }
 
 type patch struct {
@@ -25,24 +29,33 @@ type patch struct {
 }
 
 type state struct {
-	Session             string            `json:"session"`
-	Mode                string            `json:"mode"`
-	Explicit            string            `json:"explicit,omitempty"`
-	DirectTurn          string            `json:"direct_turn,omitempty"`
-	Epoch               int               `json:"epoch"`
-	Interrupted         int               `json:"interrupted"`
-	InterruptGeneration uint64            `json:"interrupt_generation"`
-	Sequence            int               `json:"sequence"`
-	LastMutation        int               `json:"last_mutation"`
-	LastReview          int               `json:"last_review"`
-	Reminded            int               `json:"reminded"`
-	Agents              map[string]agent  `json:"agents"`
-	Baseline            map[string]string `json:"baseline"`
-	BaselineError       bool              `json:"baseline_error"`
-	BaselineRoot        string            `json:"baseline_root"`
-	Files               []string          `json:"files"`
-	Patches             []patch           `json:"patches"`
-	ShellChanged        bool              `json:"shell_changed"`
+	Session              string            `json:"session"`
+	Mode                 string            `json:"mode"`
+	Explicit             string            `json:"explicit,omitempty"`
+	DirectTurn           string            `json:"direct_turn,omitempty"`
+	MinimalMode          string            `json:"minimal_mode,omitempty"`
+	AllowDepsTurn        string            `json:"allow_deps_turn,omitempty"`
+	Epoch                int               `json:"epoch"`
+	Interrupted          int               `json:"interrupted"`
+	InterruptGeneration  uint64            `json:"interrupt_generation"`
+	Sequence             int               `json:"sequence"`
+	LastMutation         int               `json:"last_mutation"`
+	LastReview           int               `json:"last_review"`
+	Reminded             int               `json:"reminded"`
+	RemindedHash         string            `json:"reminded_hash,omitempty"`
+	LastReviewedSnapshot map[string]string `json:"last_reviewed_snapshot,omitempty"`
+	PromptSubagents      int               `json:"prompt_subagents"`
+	PromptEGMWaves       int               `json:"prompt_egm_waves"`
+	EGMWaveActive        bool              `json:"egm_wave_active"`
+	PromptAllowsEGM      bool              `json:"prompt_allows_egm"`
+	ExtraSubagentBudget  int               `json:"extra_subagent_budget"`
+	Agents               map[string]agent  `json:"agents"`
+	Baseline             map[string]string `json:"baseline"`
+	BaselineError        bool              `json:"baseline_error"`
+	BaselineRoot         string            `json:"baseline_root"`
+	Files                []string          `json:"files"`
+	Patches              []patch           `json:"patches"`
+	ShellChanged         bool              `json:"shell_changed"`
 }
 
 type interruptMarker struct {

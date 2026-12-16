@@ -410,13 +410,15 @@ func Configure(paths core.Paths, opts Options, sync bool) error {
 	for k, v := range cfg.Roles {
 		before.Roles[k] = v
 	}
-	if _, old := cfg.Roles["task_reviewer"]; old {
-		if _, exists := cfg.Roles["code_reviewer"]; exists {
-			return fmt.Errorf("both task_reviewer and code_reviewer exist in configuration")
-		}
-		if sync {
-			cfg.Roles["code_reviewer"] = cfg.Roles["task_reviewer"]
-			delete(cfg.Roles, "task_reviewer")
+	for legacyName, targetName := range core.LegacyRoleMigrations {
+		if _, old := cfg.Roles[legacyName]; old {
+			if _, exists := cfg.Roles[targetName]; exists {
+				return fmt.Errorf("both %s and %s exist in configuration", legacyName, targetName)
+			}
+			if sync {
+				cfg.Roles[targetName] = cfg.Roles[legacyName]
+				delete(cfg.Roles, legacyName)
+			}
 		}
 	}
 	if opts.Language != "" {
@@ -465,8 +467,10 @@ func Configure(paths core.Paths, opts Options, sync bool) error {
 		}
 	}
 	core.AddExpertIfAvailable(cfg.Roles, models)
-	if _, ok := cfg.Roles["coder_expert"]; !ok {
-		fmt.Fprintln(opts.Output, "coder_expert unavailable / недоступен: gpt-6.3-astra (medium)")
+	if _, ok := cfg.Roles["expert"]; !ok {
+		if _, legacy := cfg.Roles["coder_expert"]; !legacy {
+			fmt.Fprintln(opts.Output, "expert unavailable / недоступен: gpt-6.3-astra (medium)")
+		}
 	}
 	if interactive {
 		if opts.Language == "" {
@@ -554,8 +558,8 @@ func Configure(paths core.Paths, opts Options, sync bool) error {
 				}
 			}
 			if !allow {
-				if name == "coder_expert" {
-					return fmt.Errorf("cannot register coder_expert: unmanaged agent file %s", target)
+				if name == "expert" {
+					return fmt.Errorf("cannot register expert: unmanaged agent file %s", target)
 				}
 				fmt.Fprintf(opts.Output, "Skipped unmanaged agent %s\n", target)
 				continue

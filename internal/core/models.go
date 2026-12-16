@@ -183,44 +183,44 @@ func RecommendRoles(models []Model) (map[string]Role, error) {
 		return nil, fmt.Errorf("no visible models are present in the model cache")
 	}
 
-	coderModel, err := bestByFamilies(visible, "coder", []string{"luna", "mini", "spark", "flash"})
+	executorModel, err := bestByFamilies(visible, "executor", []string{"luna", "mini", "spark", "flash"})
 	if err != nil {
 		return nil, err
 	}
-	deepModel, err := bestByFamilies(visible, "coder_deep", []string{"terra"})
+	specialistModel, err := bestByFamilies(visible, "specialist", []string{"terra"})
 	if err != nil {
-		deepModel, err = bestByFamilies(visible, "coder_deep", []string{"sol", "astra"})
+		specialistModel, err = bestByFamilies(visible, "specialist", []string{"sol", "astra"})
 	}
 	if err != nil {
 		return nil, err
 	}
-	reviewerModel, err := bestByFamilies(visible, "code_reviewer", []string{"sol", "astra", "opus", "pro"})
+	reviewerModel, err := bestByFamilies(visible, "reviewer", []string{"sol", "astra", "opus", "pro"})
 	if err != nil {
 		return nil, err
 	}
 
-	coderEffort, err := chooseEffort(coderModel, "xhigh")
+	executorEffort, err := chooseEffort(executorModel, "xhigh")
 	if err != nil {
-		return nil, fmt.Errorf("role coder: %w", err)
+		return nil, fmt.Errorf("role executor: %w", err)
 	}
-	deepEffort, err := chooseEffort(deepModel, "high")
+	specialistEffort, err := chooseEffort(specialistModel, "high")
 	if err != nil {
-		return nil, fmt.Errorf("role coder_deep: %w", err)
+		return nil, fmt.Errorf("role specialist: %w", err)
 	}
-	explorerEffort, err := chooseEffort(coderModel, "medium")
+	researcherEffort, err := chooseEffort(executorModel, "medium")
 	if err != nil {
-		return nil, fmt.Errorf("role explorer: %w", err)
+		return nil, fmt.Errorf("role researcher: %w", err)
 	}
 	reviewerEffort, err := chooseEffort(reviewerModel, "high")
 	if err != nil {
-		return nil, fmt.Errorf("role code_reviewer: %w", err)
+		return nil, fmt.Errorf("role reviewer: %w", err)
 	}
 
 	roles := map[string]Role{
-		"coder":         {Model: coderModel.Slug, ReasoningEffort: coderEffort, Kind: "coder"},
-		"coder_deep":    {Model: deepModel.Slug, ReasoningEffort: deepEffort, Kind: "coder"},
-		"explorer":      {Model: coderModel.Slug, ReasoningEffort: explorerEffort, Kind: "readonly"},
-		"code_reviewer": {Model: reviewerModel.Slug, ReasoningEffort: reviewerEffort, Kind: "reviewer"},
+		"executor":   {Model: executorModel.Slug, ReasoningEffort: executorEffort, Kind: "coder"},
+		"specialist": {Model: specialistModel.Slug, ReasoningEffort: specialistEffort, Kind: "coder"},
+		"researcher": {Model: executorModel.Slug, ReasoningEffort: researcherEffort, Kind: "readonly"},
+		"reviewer":   {Model: reviewerModel.Slug, ReasoningEffort: reviewerEffort, Kind: "reviewer"},
 	}
 	AddExpertIfAvailable(roles, visible)
 	return roles, nil
@@ -229,13 +229,13 @@ func RecommendRoles(models []Model) (map[string]Role, error) {
 // AddExpertIfAvailable preserves explicit assignments, including custom profiles.
 func AddExpertIfAvailable(roles map[string]Role, models []Model) {
 	for name := range roles {
-		if strings.EqualFold(name, "coder_expert") {
+		if strings.EqualFold(name, "expert") || strings.EqualFold(name, "coder_expert") {
 			return
 		}
 	}
 	for _, m := range models {
 		if m.Visibility == "list" && m.Slug == "gpt-6.3-astra" && slices.Contains(m.Efforts, "medium") {
-			roles["coder_expert"] = Role{Model: m.Slug, ReasoningEffort: "medium", Kind: "coder"}
+			roles["expert"] = Role{Model: m.Slug, ReasoningEffort: "medium", Kind: "coder"}
 			return
 		}
 	}
@@ -245,7 +245,7 @@ func bestByFamilies(models []Model, roleName string, families []string) (Model, 
 	for _, family := range families {
 		var candidates []Model
 		for _, model := range models {
-			if roleName == "code_reviewer" && model.Slug == "gpt-6.1-sol" && family == "sol" {
+			if (roleName == "reviewer" || roleName == "code_reviewer") && model.Slug == "gpt-6.1-sol" && family == "sol" {
 				return model, nil
 			}
 			if strings.Contains(strings.ToLower(model.Slug), family) {

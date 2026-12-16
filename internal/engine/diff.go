@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"codex-orchestrator/internal/core"
 )
 
 // safeRelative rejects traversal and symlink escapes, including when a new file does not exist yet.
@@ -260,7 +263,100 @@ func limit(text string, n int) string {
 	return text
 }
 
-func reviewContext(cwd string, s *state, max int, language string) string {
+func codeChangesSinceBaseline(cwd string, s *state, cfg core.Config) (map[string]string, bool) {
+	if s == nil || s.Baseline == nil || s.BaselineError {
+		return nil, false
+	}
+	root, err := gitRoot(cwd)
+	if err != nil {
+		return nil, false
+	}
+	if s.BaselineRoot != "" && filepath.Clean(root) != filepath.Clean(s.BaselineRoot) {
+		return nil, false
+	}
+	current, err := snapshot(root)
+	if err != nil {
+		return nil, false
+	}
+	keys := make(map[string]struct{}, len(s.Baseline)+len(current))
+	for k := range s.Baseline {
+		keys[k] = struct{}{}
+	}
+	for k := range current {
+		keys[k] = struct{}{}
+	}
+	changes := make(map[string]string)
+	for rel := range keys {
+		if current[rel] == s.Baseline[rel] {
+			continue
+		}
+		if pathAllowedForLead(rel, cfg) {
+			continue
+		}
+		changes[rel] = current[rel]
+	}
+	return changes, true
+}
+
+func snapshotDigest(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+		h.Write([]byte(m[k]))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func snapshotsEqual(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
+func isDependencyManifest(rel string) bool {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(rel, `\`, "/")))
+	switch base {
+	case "go.mod", "go.sum", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+		"pyproject.toml", "poetry.lock", "uv.lock", "cargo.toml", "cargo.lock", "composer.json", "gemfile":
+		return true
+	}
+	if ok, _ := path.Match("requirements*.txt", base); ok {
+		return true
+	}
+	if ok, _ := path.Match("*.csproj", base); ok {
+		return true
+	}
+	return false
+}
+
+func countUnifiedDiffLines(diffText string) (added, removed int) {
+	for _, line := range strings.Split(diffText, "\n") {
+		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") || strings.HasPrefix(line, "***") {
+			continue
+		}
+		if strings.HasPrefix(line, "+") {
+			added++
+		} else if strings.HasPrefix(line, "-") {
+			removed++
+		}
+	}
+	return added, removed
+}
+
+func reviewContext(cwd string, s *state, max, diffWarnLines int, language string) string {
 	if s == nil || max <= 0 {
 		return ""
 	}
@@ -293,18 +389,24 @@ func reviewContext(cwd string, s *state, max int, language string) string {
 		}
 	}
 	var sections []string
+	var bodySections []string
+	newFiles := 0
+	addedLines := 0
+	removedLines := 0
+	var depFiles []string
+
 	if err != nil || s.BaselineError || s.Baseline == nil {
 		sections = append(sections, "Git diff unavailable for this working directory.")
 	}
 	if root == "" {
 		root = cwd
 	}
-	if len(files) > 0 {
-		sections = append(sections, "[Task-scoped diff] Changed files: "+strings.Join(files, ", "))
-	}
 	for _, rel := range files {
 		if _, ok := safeRelative(root, rel); !ok || sensitiveTarget(root, rel) {
 			continue
+		}
+		if isDependencyManifest(rel) {
+			depFiles = append(depFiles, rel)
 		}
 		_, dirty := s.Baseline[rel]
 		for _, p := range s.Patches {
@@ -318,24 +420,31 @@ func reviewContext(cwd string, s *state, max int, language string) string {
 			found := false
 			for _, p := range s.Patches {
 				if p.File == rel || p.MoveTo == rel {
-					sections = append(sections, p.Text)
+					bodySections = append(bodySections, p.Text)
+					a, r := countUnifiedDiffLines(p.Text)
+					addedLines += a
+					removedLines += r
 					found = true
 				}
 			}
 			if !found {
-				sections = append(sections, "--- "+rel+" (prior changes; current-round diff unavailable) ---")
+				bodySections = append(bodySections, "--- "+rel+" (prior changes; current-round diff unavailable) ---")
 			}
 			continue
 		}
 		if err != nil {
 			for _, p := range s.Patches {
 				if p.File == rel || p.MoveTo == rel {
-					sections = append(sections, p.Text)
+					bodySections = append(bodySections, p.Text)
+					a, r := countUnifiedDiffLines(p.Text)
+					addedLines += a
+					removedLines += r
 				}
 			}
 			continue
 		}
 		if strings.HasPrefix(current[rel], "??:") {
+			newFiles++
 			f, readErr := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
 			var body []byte
 			if readErr == nil {
@@ -343,19 +452,50 @@ func reviewContext(cwd string, s *state, max int, language string) string {
 				f.Close()
 			}
 			if readErr == nil && !strings.ContainsRune(string(body), 0) {
-				sections = append(sections, "--- "+rel+" (new file) ---\n"+limit(string(body), 2000))
+				content := string(body)
+				if content != "" {
+					addedLines += strings.Count(strings.TrimRight(content, "\n"), "\n") + 1
+				}
+				bodySections = append(bodySections, "--- "+rel+" (new file) ---\n"+limit(content, 2000))
 			}
 			continue
 		}
 		data, diffErr := git(root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", rel)
 		if diffErr != nil {
-			sections = append(sections, "--- "+rel+" (git diff unavailable) ---")
+			bodySections = append(bodySections, "--- "+rel+" (git diff unavailable) ---")
 			continue
 		}
 		if len(data) > 0 {
-			sections = append(sections, string(data))
+			diffText := string(data)
+			a, r := countUnifiedDiffLines(diffText)
+			addedLines += a
+			removedLines += r
+			bodySections = append(bodySections, diffText)
 		}
 	}
+	if len(files) > 0 {
+		depsLabel := "none"
+		if len(depFiles) > 0 {
+			depsLabel = strings.Join(depFiles, ", ")
+		}
+		sections = append(sections, fmt.Sprintf("[Diff Summary] Files: %d (%d new) | Lines: +%d / -%d | Deps: %s", len(files), newFiles, addedLines, removedLines, depsLabel))
+		if diffWarnLines > 0 && addedLines > diffWarnLines {
+			if language == "ru" {
+				sections = append(sections, fmt.Sprintf("[Diff Budget Warning] Крупный дифф (+%d строк > %d). Проверь, не переусложнено ли решение и нельзя ли обойтись существующим кодом или stdlib.", addedLines, diffWarnLines))
+			} else {
+				sections = append(sections, fmt.Sprintf("[Diff Budget Warning] Large diff (+%d lines > %d). Check for over-engineering and whether existing code or stdlib suffices.", addedLines, diffWarnLines))
+			}
+		}
+		if len(depFiles) > 0 {
+			if language == "ru" {
+				sections = append(sections, fmt.Sprintf("[Dependency Change] Изменены манифесты зависимостей (%s). Проверь обоснование относительно stdlib/кода проекта и согласие пользователя.", strings.Join(depFiles, ", ")))
+			} else {
+				sections = append(sections, fmt.Sprintf("[Dependency Change] Dependency manifests modified (%s). Verify justification against stdlib/project code and user approval.", strings.Join(depFiles, ", ")))
+			}
+		}
+		sections = append(sections, "[Task-scoped diff] Changed files: "+strings.Join(files, ", "))
+	}
+	sections = append(sections, bodySections...)
 	text := strings.Join(sections, "\n\n")
 	if utf8.RuneCountInString(text) > max {
 		suffix := "\n... [diff truncated]"

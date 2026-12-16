@@ -2,15 +2,17 @@
 
 Plan, delegate and review Codex work with lifecycle hooks. One Go executable installs the agent roles and runs the hooks for Codex Desktop, CLI and IDE.
 
-[Русская версия](README.ru.md) · [Changes in v0.2.1](CHANGELOG.md#v021)
+[Русская версия](README.ru.md) · [Changes in v0.3.0](CHANGELOG.md#v030)
 
 | Problem | Orchestrator response |
 | --- | --- |
-| The lead starts editing application code instead of delegating | The hook checks lead edits against configured plan paths |
-| A read-only explorer or reviewer tries to edit files | The hook checks their patch and shell tool calls |
-| The lead is interrupted while workers are active | The interrupt is recorded for the workers' next tool call |
-| Code changes reach the end of a turn without review | The Stop hook can request a `code_reviewer` pass |
-| The reviewer has to discover changes in a dirty working tree | The reviewer receives a size-limited task-scoped change context |
+| The lead starts editing application code instead of delegating | The hook allows configured Markdown/plan paths (`*.md`, excluding `AGENTS.md`/`SKILL.md`) and blocks source edits |
+| A read-only researcher or reviewer tries to edit files | The hook checks their patch and shell tool calls |
+| The lead is interrupted while workers are active | The interrupt is recorded for active workers' next tool call |
+| Code changes reach the end of a turn without review | The Stop hook compares real file snapshots (ignoring Markdown-only edits) and requests `reviewer` |
+| The reviewer has to discover changes in a dirty working tree | The reviewer receives a bounded diff with `[Diff Summary]` and bloat/dependency warnings |
+| Agents over-engineer or install unapproved packages | Minimal-diff discipline (`minimal_diff_mode`) + hard `/allow-deps` gate on new package installs |
+| Runaway EGM/subagent loops burn quota | Per-prompt EGM wave (`1`) and subagent (`15`) budgets; warm-agent reuse saves context |
 | Model names change | Roles live in `orchestrator.toml` and the model cache is checked for changes |
 
 ```text
@@ -39,9 +41,11 @@ Open Codex Settings → Code → Hooks, or `/hooks` in the CLI, trust the regist
 
 ## Implementation roles
 
-Give `coder` a concrete plan and `coder_deep` a plan with local technical choices. Give `coder_expert` a goal, constraints, `owned_files`, checks and acceptance criteria. The expert plans the work and designs components independently. A change to requirements, external contracts or ownership requires `HAND_BACK`. The lead accepts the result after review.
+The lead always provides a goal, plan, `owned_files`, checks, and acceptance criteria. Give `executor` concrete steps, `specialist` local technical choices, and `expert` room to critically evaluate the plan and propose alternatives via `HAND_BACK` if an agreed decision must change. `researcher` is strictly read-only, and `reviewer` inspects the task-scoped diff independently across six axes (including YAGNI / minimal-diff reuse).
 
-With the matching models available, a fresh profile recommends Luna XHigh for `coder`, Terra High for `coder_deep`, Luna Medium for `explorer` and Sol 6.1 High for `code_reviewer`. Installation and sync add a missing `coder_expert` only when the cache lists `gpt-6.3-astra` with `medium`. Existing assignments are preserved. An unmanaged `coder_expert.toml` blocks registration unless you explicitly permit overwriting it. Start a new Codex session to load updated agent definitions.
+Reuse a warm subagent for follow-up fixes or adjacent work in the same domain/subsystem (where it already holds context, skills, and cache); start a fresh subagent for unrelated or isolated areas. Keep `reviewer` independent from the author.
+
+With the matching models available, a fresh profile recommends Luna XHigh for `executor`, Terra High for `specialist`, Luna Medium for `researcher` and Sol 6.1 High for `reviewer`. Installation and sync add a missing `expert` only when the cache lists `gpt-6.3-astra` with `medium`. Existing assignments are preserved and legacy role names (`explorer`, `coder`, `coder_deep`, `coder_expert`, `code_reviewer`) are migrated automatically during `sync`. An unmanaged `expert.toml` blocks registration unless you explicitly permit overwriting it. Start a new Codex session to load updated agent definitions.
 
 ## Commands
 
@@ -53,7 +57,7 @@ With the matching models available, a fresh profile recommends Luna XHigh for `c
 
 Every command accepts `--codex-home PATH`. The model-related commands also accept `--models-cache PATH`. The `--force` flag permits overwriting a regular agent file with a matching role name. Runtime session state remains after uninstall.
 
-The configured lead model patterns enable Orchestrator automatically. Worker model patterns use direct mode. In the chat, `/direct` allows direct edits for one turn, `/direct-chat` or `/orch off` disables the mode for the chat, `/orch` or `/orch on` enables it, and `/no-review` skips the current review reminder.
+The configured lead model patterns enable Orchestrator automatically. Worker model patterns use direct mode. Chat directives: `/direct` (direct edits for one turn), `/direct-chat` or `/orch off` (disable for chat), `/orch` or `/orch on` (enable), `/no-review` (skip current review reminder), `/minimal <off|lite|full|ultra>` (minimal-diff mode), `/allow-deps` (allow new package installs for this turn), `/allow-egm` (allow one EGM wave), and `/allow-more [N]` (extend subagent budget).
 
 ## Zero-Discovery Task-Scoped Review
 

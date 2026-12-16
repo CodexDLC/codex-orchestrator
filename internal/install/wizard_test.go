@@ -30,10 +30,10 @@ func TestWizardTextSelectionAndPrompts(t *testing.T) {
 		{Slug: "terra", Efforts: []string{"low", "high"}},
 	}
 	roles := map[string]core.Role{
-		"coder":         {Model: "luna", ReasoningEffort: "high", Kind: "coder"},
-		"coder_deep":    {Model: "terra", ReasoningEffort: "low", Kind: "coder"},
-		"explorer":      {Model: "luna", ReasoningEffort: "medium", Kind: "readonly"},
-		"code_reviewer": {Model: "luna", ReasoningEffort: "high", Kind: "reviewer"},
+		"executor":   {Model: "luna", ReasoningEffort: "high", Kind: "coder"},
+		"specialist": {Model: "terra", ReasoningEffort: "low", Kind: "coder"},
+		"researcher": {Model: "luna", ReasoningEffort: "medium", Kind: "readonly"},
+		"reviewer":   {Model: "luna", ReasoningEffort: "high", Kind: "reviewer"},
 	}
 	answers := "да\nда\n2\nlow\n\n\nyes\nyes\n"
 	var output bytes.Buffer
@@ -41,7 +41,7 @@ func TestWizardTextSelectionAndPrompts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chosen["coder"].Model != "luna" || chosen["coder"].ReasoningEffort != "high" || chosen["coder_deep"].Model != "terra" {
+	if chosen["executor"].Model != "luna" || chosen["executor"].ReasoningEffort != "high" || chosen["specialist"].Model != "terra" {
 		t.Fatalf("unexpected selections: %#v", chosen)
 	}
 	if !strings.Contains(output.String(), "Enter/yes/да = по умолчанию") {
@@ -55,10 +55,10 @@ func TestWizardTextSelectionAndPrompts(t *testing.T) {
 func TestWizardTextRejectsUnavailableDefaults(t *testing.T) {
 	models := []core.Model{{Slug: "available", Efforts: []string{"high"}}}
 	roles := map[string]core.Role{
-		"coder":         {Model: "removed", ReasoningEffort: "low", Kind: "coder"},
-		"coder_deep":    {Model: "available", ReasoningEffort: "high", Kind: "coder"},
-		"explorer":      {Model: "available", ReasoningEffort: "high", Kind: "readonly"},
-		"code_reviewer": {Model: "available", ReasoningEffort: "high", Kind: "reviewer"},
+		"executor":   {Model: "removed", ReasoningEffort: "low", Kind: "coder"},
+		"specialist": {Model: "available", ReasoningEffort: "high", Kind: "coder"},
+		"researcher": {Model: "available", ReasoningEffort: "high", Kind: "readonly"},
+		"reviewer":   {Model: "available", ReasoningEffort: "high", Kind: "reviewer"},
 	}
 	var output bytes.Buffer
 	answers := "\n1\n\nhigh\n\n\n\n\n\n\n"
@@ -66,8 +66,8 @@ func TestWizardTextRejectsUnavailableDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chosen["coder"].Model != "available" || chosen["coder"].ReasoningEffort != "high" {
-		t.Fatalf("unexpected coder: %#v", chosen["coder"])
+	if chosen["executor"].Model != "available" || chosen["executor"].ReasoningEffort != "high" {
+		t.Fatalf("unexpected executor: %#v", chosen["executor"])
 	}
 	if !strings.Contains(output.String(), "Unknown model") || !strings.Contains(output.String(), "Unsupported effort") {
 		t.Fatalf("unavailable choices were not rejected: %s", output.String())
@@ -179,7 +179,7 @@ func TestExpertUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := core.DefaultConfig()
-	delete(cfg.Roles, "coder_expert")
+	delete(cfg.Roles, "expert")
 	for name, r := range cfg.Roles {
 		r.Model = "custom-" + name
 		cfg.Roles[name] = r
@@ -190,7 +190,7 @@ func TestExpertUpgrade(t *testing.T) {
 	if err = os.WriteFile(paths.Models, []byte(`[{"slug":"gpt-6.3-astra","visibility":"list","supported_reasoning_levels":["medium"]}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	expertPath := filepath.Join(paths.Agents, "coder_expert.toml")
+	expertPath := filepath.Join(paths.Agents, "expert.toml")
 	foreign := []byte("name = 'personal'\n")
 	if err = os.WriteFile(expertPath, foreign, 0600); err != nil {
 		t.Fatal(err)
@@ -212,17 +212,17 @@ func TestExpertUpgrade(t *testing.T) {
 		if err = Configure(paths, Options{Yes: true, Input: strings.NewReader(""), Output: &bytes.Buffer{}}, true); err != nil {
 			t.Fatal(err)
 		}
-		cfg.Roles["coder_expert"] = core.Role{Model: "gpt-6.3-astra", ReasoningEffort: effort, Kind: "coder"}
+		cfg.Roles["expert"] = core.Role{Model: "gpt-6.3-astra", ReasoningEffort: effort, Kind: "coder"}
 		got, err := core.LoadConfig(paths)
 		if err != nil || !reflect.DeepEqual(cfg.Roles, got.Roles) {
 			t.Fatalf("%v %+v", err, got.Roles)
 		}
-		if _, err = os.Stat(filepath.Join(paths.Agents, "coder_expert.toml")); err != nil {
+		if _, err = os.Stat(filepath.Join(paths.Agents, "expert.toml")); err != nil {
 			t.Fatal(err)
 		}
-		r := cfg.Roles["coder_expert"]
+		r := cfg.Roles["expert"]
 		r.ReasoningEffort = "high"
-		cfg.Roles["coder_expert"] = r
+		cfg.Roles["expert"] = r
 		if err = core.SaveConfig(paths, cfg); err != nil {
 			t.Fatal(err)
 		}

@@ -23,10 +23,10 @@ func testPaths(t *testing.T) Paths {
 
 func configuredRoles() map[string]Role {
 	return map[string]Role{
-		"coder":         {Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"},
-		"coder_deep":    {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
-		"explorer":      {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
-		"code_reviewer": {Model: "gpt-6.2-sol", ReasoningEffort: "medium", Kind: "reviewer"},
+		"executor":   {Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"},
+		"specialist": {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
+		"researcher": {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
+		"reviewer":   {Model: "gpt-6.2-sol", ReasoningEffort: "medium", Kind: "reviewer"},
 	}
 }
 
@@ -104,16 +104,19 @@ custom_reviewer_setting = "migrate me"
 		t.Fatalf("unknown root value was lost: %#v", values["custom_setting"])
 	}
 	roles := values["roles"].(map[string]any)
-	coder := roles["coder"].(map[string]any)
-	if coder["custom_role_setting"] != int64(42) {
-		t.Fatalf("unknown role value was lost: %#v", coder["custom_role_setting"])
+	executor := roles["executor"].(map[string]any)
+	if executor["custom_role_setting"] != int64(42) {
+		t.Fatalf("unknown role value was lost: %#v", executor["custom_role_setting"])
 	}
-	reviewer := roles["code_reviewer"].(map[string]any)
+	reviewer := roles["reviewer"].(map[string]any)
 	if reviewer["custom_reviewer_setting"] != "migrate me" {
 		t.Fatalf("legacy role metadata was not migrated: %#v", reviewer)
 	}
 	if _, exists := roles["task_reviewer"]; exists {
 		t.Fatal("legacy reviewer role remained after explicit rename")
+	}
+	if _, exists := roles["coder"]; exists {
+		t.Fatal("legacy coder role remained after explicit rename")
 	}
 }
 
@@ -133,7 +136,7 @@ func TestConfigRejectsMissingRolesAndBothReviewerNames(t *testing.T) {
 	if err := os.WriteFile(paths.Config, []byte(ManagedMarker+`
 schema_version = 1
 language = "en"
-[roles.code_reviewer]
+[roles.reviewer]
 model = "sol"
 reasoning_effort = "medium"
 kind = "reviewer"
@@ -237,10 +240,10 @@ func TestLoadModelsAliasesAndRecommendations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]Role{
-		"coder":         {Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"},
-		"coder_deep":    {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
-		"explorer":      {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
-		"code_reviewer": {Model: "gpt-6.2-sol", ReasoningEffort: "high", Kind: "reviewer"},
+		"executor":   {Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"},
+		"specialist": {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
+		"researcher": {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
+		"reviewer":   {Model: "gpt-6.2-sol", ReasoningEffort: "high", Kind: "reviewer"},
 	}
 	if !reflect.DeepEqual(roles, want) {
 		t.Fatalf("role recommendations = %#v, want %#v", roles, want)
@@ -248,8 +251,8 @@ func TestLoadModelsAliasesAndRecommendations(t *testing.T) {
 }
 
 func TestRecommendRolesHasNoArbitraryFamilyOrFabricatedEffort(t *testing.T) {
-	if _, err := RecommendRoles([]Model{{Slug: "gpt-6-nova", Visibility: "list", Efforts: []string{"high"}}}); err == nil || !strings.Contains(err.Error(), "coder") {
-		t.Fatalf("RecommendRoles error = %v, want missing coder family diagnostic", err)
+	if _, err := RecommendRoles([]Model{{Slug: "gpt-6-nova", Visibility: "list", Efforts: []string{"high"}}}); err == nil || !strings.Contains(err.Error(), "executor") {
+		t.Fatalf("RecommendRoles error = %v, want missing executor family diagnostic", err)
 	}
 	models := []Model{
 		{Slug: "gpt-6-luna", Visibility: "list"},
@@ -335,8 +338,8 @@ func TestReadFeaturesUsesCodexDefaultsAndAliases(t *testing.T) {
 }
 
 func TestRenderAgentAndAtomicWrite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "agents", "coder.toml")
-	data, err := RenderAgent("coder", Role{Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"}, "en")
+	path := filepath.Join(t.TempDir(), "agents", "executor.toml")
+	data, err := RenderAgent("executor", Role{Model: "gpt-6-luna", ReasoningEffort: "high", Kind: "coder"}, "en")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +370,7 @@ func TestRenderAgentAndAtomicWrite(t *testing.T) {
 
 func TestReviewerInstructionsCoverReviewAxesInBothLanguages(t *testing.T) {
 	for _, language := range []string{"en", "ru"} {
-		data, err := RenderAgent("code_reviewer", Role{Model: "gpt-6.2-sol", ReasoningEffort: "medium", Kind: "reviewer"}, language)
+		data, err := RenderAgent("reviewer", Role{Model: "gpt-6.2-sol", ReasoningEffort: "medium", Kind: "reviewer"}, language)
 		if err != nil {
 			t.Fatalf("RenderAgent(%q): %v", language, err)
 		}
@@ -376,7 +379,7 @@ func TestReviewerInstructionsCoverReviewAxesInBothLanguages(t *testing.T) {
 			t.Fatalf("RenderAgent(%q) TOML: %v", language, err)
 		}
 		instructions := agent["developer_instructions"].(string)
-		for _, required := range []string{"N+1", "security-review", "accessibility", "No findings"} {
+		for _, required := range []string{"N+1", "security-review", "accessibility", "YAGNI", "No findings"} {
 			if !strings.Contains(instructions, required) {
 				t.Errorf("%s reviewer instructions missing %q", language, required)
 			}
@@ -468,28 +471,28 @@ func TestExpertProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]Role{
-		"coder":         {Model: "gpt-6-luna", ReasoningEffort: "xhigh", Kind: "coder"},
-		"coder_deep":    {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
-		"coder_expert":  {Model: "gpt-6.3-astra", ReasoningEffort: "medium", Kind: "coder"},
-		"explorer":      {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
-		"code_reviewer": {Model: "gpt-6.1-sol", ReasoningEffort: "high", Kind: "reviewer"},
+		"executor":   {Model: "gpt-6-luna", ReasoningEffort: "xhigh", Kind: "coder"},
+		"specialist": {Model: "gpt-6.1-terra", ReasoningEffort: "high", Kind: "coder"},
+		"expert":     {Model: "gpt-6.3-astra", ReasoningEffort: "medium", Kind: "coder"},
+		"researcher": {Model: "gpt-6-luna", ReasoningEffort: "medium", Kind: "readonly"},
+		"reviewer":   {Model: "gpt-6.1-sol", ReasoningEffort: "high", Kind: "reviewer"},
 	}
 	if !reflect.DeepEqual(roles, want) {
 		t.Fatalf("%+v", roles)
 	}
-	for lang, marker := range map[string]string{"en": "design components", "ru": "спроектируй компоненты"} {
-		data, err := RenderAgent("coder_expert", roles["coder_expert"], lang)
+	for lang, marker := range map[string]string{"en": "Critically evaluate the plan", "ru": "Критически оцени план"} {
+		data, err := RenderAgent("expert", roles["expert"], lang)
 		if err != nil || !strings.Contains(string(data), marker) || !strings.Contains(string(data), "HAND_BACK") {
 			t.Fatalf("%s: %v %s", lang, err, data)
 		}
 	}
-	delete(roles, "coder_expert")
+	delete(roles, "expert")
 	AddExpertIfAvailable(roles, []Model{
 		{Slug: "gpt-6.3-astra", Visibility: "hide", Efforts: []string{"medium"}},
 		{Slug: "gpt-6.3-astra", Visibility: "list", Efforts: []string{"high"}},
 		{Slug: "gpt-6.2-astra", Visibility: "list", Efforts: []string{"medium"}},
 	})
-	if _, ok := roles["coder_expert"]; ok {
+	if _, ok := roles["expert"]; ok {
 		t.Fatal("unavailable expert assigned")
 	}
 }

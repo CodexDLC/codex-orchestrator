@@ -33,7 +33,7 @@ func TestInstallSyncUninstallPreservesForeignData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	caseVariant := filepath.Join(p.Agents, "Coder.toml")
+	caseVariant := filepath.Join(p.Agents, "Executor.toml")
 	if err := os.WriteFile(caseVariant, []byte(core.ManagedMarker+"\r\nname = 'old'\r\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +46,8 @@ func TestInstallSyncUninstallPreservesForeignData(t *testing.T) {
 	if err = Configure(p, opts, false); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(p.Agents, "coder.toml")); err != nil {
-		t.Fatalf("coder disappeared after install: %v", err)
+	if _, err := os.Stat(filepath.Join(p.Agents, "executor.toml")); err != nil {
+		t.Fatalf("executor disappeared after install: %v", err)
 	}
 	for _, name := range []string{"foreign.toml", "explorer.toml"} {
 		got, err := os.ReadFile(filepath.Join(p.Agents, name))
@@ -78,8 +78,8 @@ func TestInstallSyncUninstallPreservesForeignData(t *testing.T) {
 	if err = Configure(p, opts, true); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(p.Agents, "coder.toml")); err != nil {
-		t.Fatalf("coder disappeared after sync: %v", err)
+	if _, err := os.Stat(filepath.Join(p.Agents, "executor.toml")); err != nil {
+		t.Fatalf("executor disappeared after sync: %v", err)
 	}
 	for _, name := range []string{"foreign.toml", "explorer.toml"} {
 		got, err := os.ReadFile(filepath.Join(p.Agents, name))
@@ -153,5 +153,85 @@ func TestUninstallDoesNotRemovePythonOnlyInstall(t *testing.T) {
 	got, err := os.ReadFile(p.Hooks)
 	if err != nil || string(got) != pythonHook {
 		t.Fatalf("Python hooks changed: %s %v", got, err)
+	}
+}
+
+func TestSyncMigratesLegacyRolesAndCleansOldAgents(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "codex home")
+	p, err := core.Resolve(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(p.Agents, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.Config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cache := `{"models":[{"slug":"gpt-6-luna","visibility":"list","supported_reasoning_levels":["medium","high","xhigh"]},{"slug":"gpt-6.1-terra","visibility":"list","supported_reasoning_levels":["high"]},{"slug":"gpt-6.2-sol","visibility":"list","supported_reasoning_levels":["high"]},{"slug":"gpt-6.3-astra","visibility":"list","supported_reasoning_levels":["medium"]}]}`
+	if err := os.WriteFile(p.Models, []byte(cache), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyCfg := core.ManagedMarker + `
+schema_version = 1
+language = "en"
+default_mode = "orchestrator"
+
+[roles.coder]
+model = "gpt-6-luna"
+reasoning_effort = "high"
+kind = "coder"
+
+[roles.coder_deep]
+model = "gpt-6.1-terra"
+reasoning_effort = "high"
+kind = "coder"
+
+[roles.coder_expert]
+model = "gpt-6.3-astra"
+reasoning_effort = "medium"
+kind = "coder"
+
+[roles.explorer]
+model = "gpt-6-luna"
+reasoning_effort = "medium"
+kind = "readonly"
+
+[roles.code_reviewer]
+model = "gpt-6.2-sol"
+reasoning_effort = "high"
+kind = "reviewer"
+`
+	if err := os.WriteFile(p.Config, []byte(legacyCfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []string{"coder.toml", "coder_deep.toml", "coder_expert.toml", "explorer.toml", "code_reviewer.toml"} {
+		if err := os.WriteFile(filepath.Join(p.Agents, old), []byte(core.ManagedMarker+"\nname = '"+strings.TrimSuffix(old, ".toml")+"'\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	if err := Configure(p, Options{Home: home, Yes: true, Input: strings.NewReader(""), Output: &out}, true); err != nil {
+		t.Fatalf("sync migration failed: %v", err)
+	}
+	cfg, err := core.LoadConfig(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, newRole := range []string{"executor", "specialist", "expert", "researcher", "reviewer"} {
+		if _, ok := cfg.Roles[newRole]; !ok {
+			t.Fatalf("missing migrated role %s in %+v", newRole, cfg.Roles)
+		}
+		if _, err := os.Stat(filepath.Join(p.Agents, newRole+".toml")); err != nil {
+			t.Fatalf("missing new agent file %s.toml: %v", newRole, err)
+		}
+	}
+	if cfg.Roles["executor"].ReasoningEffort != "high" {
+		t.Fatalf("user reasoning effort lost during migration: %+v", cfg.Roles["executor"])
+	}
+	for _, old := range []string{"coder.toml", "coder_deep.toml", "coder_expert.toml", "explorer.toml", "code_reviewer.toml"} {
+		if _, err := os.Stat(filepath.Join(p.Agents, old)); !os.IsNotExist(err) {
+			t.Fatalf("old managed agent %s was not removed", old)
+		}
 	}
 }
