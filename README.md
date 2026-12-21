@@ -2,6 +2,8 @@
 
 # codex-orchestrator
 
+**Choosing a workflow.** This repository keeps the original planning, delegation and review hooks, along with their tests and releases. For direct implementation with an independent final review, we now recommend [Codex Review](https://github.com/CodexDLC/codex-review). See [why we split the projects and what the pilot measured](docs/workflow-pilot.md). Use separate profiles to try both.
+
 [![Release](https://img.shields.io/github/v/release/CodexDLC/codex-orchestrator?label=release)](https://github.com/CodexDLC/codex-orchestrator/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

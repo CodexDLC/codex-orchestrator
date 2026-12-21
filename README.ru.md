@@ -2,6 +2,8 @@
 
 # codex-orchestrator
 
+**Какой проект выбрать.** Здесь остаются исходная схема планирования, делегирования и ревью, её тесты и релизы. Для прямой работы с независимой итоговой проверкой мы теперь рекомендуем [Codex Review](https://github.com/CodexDLC/codex-review). Прочитайте [почему мы разделили проекты и что показали испытания](docs/workflow-pilot.ru.md). Для сравнения используйте разные профили.
+
 [![Release](https://img.shields.io/github/v/release/CodexDLC/codex-orchestrator?label=release)](https://github.com/CodexDLC/codex-orchestrator/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
